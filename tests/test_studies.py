@@ -1,23 +1,19 @@
 """Tests for the study specs in this folder.
 
 The expected values come from the research code's registry, with the
-PolyPhys names ``phi_bulk_c`` for ``phi_c_bulk`` and ``rho_bulk_hns`` for
-``rho_hns_bulk``.
+PolyPhys name ``phi_bulk_c`` for ``phi_c_bulk``.
 """
 import importlib
 from fnmatch import fnmatch
-from types import SimpleNamespace
-from typing import cast
 
 import numpy as np
 import pytest
 
 from polyphys.analyze.pipeline import FociPairDistances, LocalDensities
-from polyphys_lab.hns_cub.parser import HnsCub
 from polyphys.manage.parser import ParserBase
 from polyphys_lab.trans_foci_cub.parser import TransFociCub
 from polyphys_lab.trans_foci_cyl.parser import TransFociCyl
-from polyphys.spec import AnalysisTable, BinderSpec, ProbeSpec, ProjectSpec
+from polyphys.spec import AnalysisTable, ProbeSpec, ProjectSpec
 
 
 def _package(module: str) -> str:
@@ -34,7 +30,6 @@ def _spec(module: str) -> ProjectSpec:
 @pytest.mark.parametrize('module, name', [
     pytest.param('trans_foci_cyl', 'TransFociCyl', id='TransFociCyl'),
     pytest.param('trans_foci_cub', 'TransFociCub', id='TransFociCub'),
-    pytest.param('hns_cub', 'HnsCub', id='HnsCub'),
 ])
 def test_study_spec_uses_its_parser(module: str, name: str) -> None:
     """Each study module's spec is built on that study's parser class."""
@@ -44,7 +39,6 @@ def test_study_spec_uses_its_parser(module: str, name: str) -> None:
 @pytest.mark.parametrize('module', [
     pytest.param('trans_foci_cyl', id='TransFociCyl'),
     pytest.param('trans_foci_cub', id='TransFociCub'),
-    pytest.param('hns_cub', id='HnsCub'),
 ])
 def test_study_names_only_attributes_its_parser_sets(module: str) -> None:
     """Every attribute a spec names is set at ensemble_long by its parser."""
@@ -60,7 +54,6 @@ def test_study_names_only_attributes_its_parser_sets(module: str) -> None:
     # The research code's registry, 'group' and 'divisor' of each entry.
     pytest.param('trans_foci_cyl', 'bug', 0.025, id='TransFociCyl'),
     pytest.param('trans_foci_cub', 'bug', 0.025, id='TransFociCub'),
-    pytest.param('hns_cub', 'nucleoid', 0.01, id='HnsCub'),
 ])
 def test_study_group_and_divisor(module: str, group: str,
                                  divisor: float) -> None:
@@ -77,7 +70,6 @@ def test_study_group_and_divisor(module: str, group: str,
                  id='TransFociCyl'),
     pytest.param('trans_foci_cub', 'cubic', 'ring', ('r',),
                  id='TransFociCub'),
-    pytest.param('hns_cub', 'cubic', 'ring', ('r',), id='HnsCub'),
 ])
 def test_study_geometry_follows_parser(module: str, geometry: str,
                                        topology: str,
@@ -94,7 +86,6 @@ def test_study_geometry_follows_parser(module: str, geometry: str,
     pytest.param('trans_foci_cyl', 'ns*nl*al*D*ac*', 'ns*',
                  id='TransFociCyl'),
     pytest.param('trans_foci_cub', 'ns*nl*al*ac*', 'ns*', id='TransFociCub'),
-    pytest.param('hns_cub', 'N*kbmm*nh*ac*epshc*', 'N*', id='HnsCub'),
 ])
 def test_study_space_patterns(module: str, space_pattern: str,
                               space_hierarchy: str) -> None:
@@ -109,7 +100,6 @@ def test_study_space_patterns(module: str, space_pattern: str,
     # The research code's registry, 'hierarchy'; TransFociCyl differs (see the
     # next test).
     pytest.param('trans_foci_cub', 'al*', id='TransFociCub'),
-    pytest.param('hns_cub', 'N*', id='HnsCub'),
 ])
 def test_study_hierarchy(module: str, hierarchy: str) -> None:
     """The ensemble_long glob prefix derived from the parser matches."""
@@ -140,10 +130,6 @@ def test_trans_foci_cyl_hierarchy_matches_its_names() -> None:
                  ('space', 'ensemble_long', 'ensemble', 'nmon_small',
                   'nmon_large', 'dmon_large', 'dcrowd', 'phi_bulk_c'),
                  id='TransFociCub'),
-    pytest.param('hns_cub',
-                 ('space', 'ensemble_long', 'ensemble', 'bend_mm', 'eps_hc',
-                  'nmon', 'nhns', 'dcrowd', 'phi_bulk_c', 'rho_bulk_hns'),
-                 id='HnsCub'),
 ])
 def test_study_physical_attrs(module: str, expected: tuple[str, ...]) -> None:
     """Each study adds its attributes as columns, in order."""
@@ -160,9 +146,6 @@ def test_study_physical_attrs(module: str, expected: tuple[str, ...]) -> None:
                  [('Mon', 'dmon_small'), ('Crd', 'dcrowd'),
                   ('Foci', 'dmon_large')],
                  id='TransFociCub'),
-    pytest.param('hns_cub', [('Mon', 'dmon'), ('Crd', 'dcrowd'),
-                             ('Hns', 'dhns')],
-                 id='HnsCub'),
 ])
 def test_study_species_sizes(module: str,
                              expected: list[tuple[str, str]]) -> None:
@@ -182,12 +165,6 @@ def test_study_species_sizes(module: str,
     pytest.param('trans_foci_cub',
                  ('asphericityTMon', 'gyrTMon', 'shapeTMon'),
                  id='TransFociCub'),
-    pytest.param('hns_cub',
-                 ('asphericityTMon', 'gyrTMon', 'shapeTMon',
-                  'bondLengthVecMon', 'nBoundTHnsPatch', 'nFreeTHnsPatch',
-                  'nEngagedTHnsPatch', 'nFreeTHnsCore', 'nBridgeTHnsCore',
-                  'nDangleTHnsCore', 'nCisTHnsCore', 'nTransTHnsCore'),
-                 id='HnsCub'),
 ])
 def test_study_tseries_properties(module: str,
                                   expected: tuple[str, ...]) -> None:
@@ -201,7 +178,6 @@ def test_study_tseries_properties(module: str,
 STUDIES = [
     pytest.param('trans_foci_cyl', id='TransFociCyl'),
     pytest.param('trans_foci_cub', id='TransFociCub'),
-    pytest.param('hns_cub', id='HnsCub'),
 ]
 
 
@@ -272,22 +248,6 @@ def _planar(species: tuple[str, ...]) -> set[str]:
                  | {f'thetaHist{sp}' for sp in ('Crd', 'Mon', 'Dna', 'Foci')}
                  | _planar(('Crd', 'Mon', 'Dna', 'Foci')),
                  id='TransFociCyl-all'),
-    pytest.param('hns_cub', 'nucleoid',
-                 {'principalTMon', 'bondsHistTHnsCore',
-                  'bondsHistDangleTHnsCore', 'bondsHistBridgeTHnsCore',
-                  'bondsHistDirDepTHnsCore', 'clustersHistTHnsCore',
-                  'clustersHistDangleTHnsCore', 'clustersHistBridgeTHnsCore',
-                  'clustersHistDirDepTHnsCore', 'loopLengthHistMon',
-                  'bondCosineCorrVecMon', 'bondLengthVecMon',
-                  'nBoundTHnsPatch', 'nFreeTHnsPatch', 'nEngagedTHnsPatch',
-                  'nFreeTHnsCore', 'nBridgeTHnsCore', 'nDangleTHnsCore',
-                  'nCisTHnsCore', 'nTransTHnsCore', 'gyrTMon', 'shapeTMon',
-                  'asphericityTMon'},
-                 id='HnsCub-nucleoid'),
-    pytest.param('hns_cub', 'all',
-                 {'rHistCrd', 'rHistMon', 'rHistHns'}
-                 | _planar(('Crd', 'Mon', 'Hns')),
-                 id='HnsCub-all'),
 ])
 def test_study_properties_match_the_research_tables(
         module: str, group: str, expected: set[str]) -> None:
@@ -334,19 +294,15 @@ def test_study_probe_is_built_on_its_spec(module: str) -> None:
 
 @pytest.mark.parametrize('module, selections', [
     # The research probe: the select_atoms calls of each study's
-    # polymer-group probe, 'resid 1' for the chain and 'type 2' for the foci or
-    # the H-NS patches, then those of its all-group probe, 'resid 0' for the
-    # crowders, 'type 1' for the small monomers, and 'type 3' for the H-NS
-    # cores.
+    # polymer-group probe, 'resid 1' for the chain and 'type 2' for the foci,
+    # then those of its all-group probe, 'resid 0' for the crowders and
+    # 'type 1' for the small monomers.
     pytest.param('trans_foci_cyl', [('Mon', 'resid 1'), ('Foci', 'type 2'),
                                     ('Crd', 'resid 0'), ('Dna', 'type 1')],
                  id='TransFociCyl'),
     pytest.param('trans_foci_cub', [('Mon', 'resid 1'), ('Foci', 'type 2'),
                                     ('Crd', 'resid 0'), ('Dna', 'type 1')],
                  id='TransFociCub'),
-    pytest.param('hns_cub', [('Mon', 'resid 1'), ('HnsPatch', 'type 2'),
-                             ('Crd', 'resid 0'), ('Hns', 'type 3')],
-                 id='HnsCub'),
 ])
 def test_study_probe_selections(module: str,
                                 selections: list[tuple[str, str]]) -> None:
@@ -370,8 +326,6 @@ def test_study_probe_selections(module: str,
     pytest.param('trans_foci_cub',
                  ('asphericityT', 'gyrT', 'shapeT', 'principalT'),
                  id='TransFociCub'),
-    pytest.param('hns_cub', ('asphericityT', 'gyrT', 'shapeT', 'principalT'),
-                 id='HnsCub'),
 ])
 def test_study_probe_observables(module: str,
                                  observables: tuple[str, ...]) -> None:
@@ -385,7 +339,6 @@ def test_study_probe_observables(module: str,
     # each study's probe; the cylinders are periodic along z only.
     pytest.param('trans_foci_cyl', False, id='TransFociCyl'),
     pytest.param('trans_foci_cub', True, id='TransFociCub'),
-    pytest.param('hns_cub', True, id='HnsCub'),
 ])
 def test_study_probe_unwraps_in_a_cube_only(module: str,
                                             unwrap: bool) -> None:
@@ -402,8 +355,6 @@ def test_study_probe_unwraps_in_a_cube_only(module: str,
                  ['r', 'z', 'theta', 'x', 'y'], id='TransFociCyl'),
     pytest.param('trans_foci_cub', ('Crd', 'Mon', 'Dna', 'Foci'),
                  ['r', 'x', 'y', 'z'], id='TransFociCub'),
-    pytest.param('hns_cub', ('Crd', 'Mon', 'Hns'), ['r', 'x', 'y', 'z'],
-                 id='HnsCub'),
 ])
 def test_study_probe_histogram_fields(module: str, species: tuple[str, ...],
                                       keys: list[str]) -> None:
@@ -420,9 +371,8 @@ def test_study_probe_histogram_fields(module: str, species: tuple[str, ...],
 @pytest.mark.parametrize('module, info, r, cartesian, theta', [
     # The research probe, the bin_edges of each study's all-group
     # probe: a tenth of the smallest diameter along r, half of it along the
-    # Cartesian axes of a cube or along z of a cylinder, pi/36 along theta; for
-    # the Hns studies the radial minimum includes the H-NS core, as the
-    # maintainer settled on 2026-11-04. The wholes: small monomers of 1 with
+    # Cartesian axes of a cube or along z of a cylinder, pi/36 along theta.
+    # The wholes: small monomers of 1 with
     # crowders of 1.5 or 3 (the minimum is the monomer), and a crowder of 0.5
     # (the minimum is the crowder).
     pytest.param('trans_foci_cyl', TransFociCyl(
@@ -431,9 +381,6 @@ def test_study_probe_histogram_fields(module: str, species: tuple[str, ...],
     pytest.param('trans_foci_cub', TransFociCub(
         'al3nl5ml27ns400ac0.5nc8340l50dt0.005bdump2000adump5000ens1',
         'whole', 'all'), 0.05, 0.25, None, id='TransFociCub'),
-    pytest.param('hns_cub', HnsCub(
-        'N200kbmm2.5nh8ac0.5l25.0epshc1.5nc0ens1.ring', 'whole', 'all'),
-        0.05, 0.25, None, id='HnsCub'),
 ])
 def test_study_probe_bin_sizes_follow_the_whole(
         module: str, info: ParserBase, r: float, cartesian: float,
@@ -456,37 +403,17 @@ def test_study_probe_bin_sizes_follow_the_whole(
             cartesian)
 
 
-@pytest.mark.parametrize('module', [
-    pytest.param('hns_cub', id='HnsCub'),
-])
-def test_hns_radial_bin_includes_the_core_diameter(module: str) -> None:
-    """An H-NS core smaller than the monomer and the crowder sets the radial
-    bin size of both Hns studies, which the research code did for the cube
-    only; the Cartesian bins ignore the core as the research code did."""
-    # The parsers fix dhns at 1, so a stand-in with the three diameters
-    # tells the formulas apart: dhns = 0.5 is the minimum for r alone.
-    info = cast(ParserBase, SimpleNamespace(name='stand-in', dmon=1.0,
-                                            dhns=0.5, dcrowd=2.0))
-    probe = _probe(module)
-
-    assert ProbeSpec.resolve(probe.bin_sizes['r'], info) == pytest.approx(
-        0.05)
-    assert ProbeSpec.resolve(probe.bin_sizes['x'], info) == pytest.approx(
-        0.1 if probe.geometry == 'cylindrical' else 0.5)
-
-
 @pytest.mark.parametrize('module, pair, cutoff', [
     # The research probe: the foci of the TransFoci studies, with
-    # cluster_cutoff = dmon_large + dcrowd; the Hns studies measure no pairs.
+    # cluster_cutoff = dmon_large + dcrowd.
     pytest.param('trans_foci_cyl', 'Foci', 3.5, id='TransFociCyl'),
     pytest.param('trans_foci_cub', 'Foci', 3.5, id='TransFociCub'),
-    pytest.param('hns_cub', None, None, id='HnsCub'),
 ])
-def test_study_probe_pair_fields(module: str, pair: str | None,
-                                 cutoff: float | None) -> None:
+def test_study_probe_pair_fields(module: str, pair: str,
+                                 cutoff: float) -> None:
     """The TransFoci studies probe the foci pairs with the research cutoff,
     the large-monomer plus the crowder diameter, 2 + 1.5 here, and the
-    minimum image; the Hns studies probe no pairs."""
+    minimum image."""
     probe = _probe(module)
     info = TransFociCyl(
         'epss5epsl5r5al2nl3ml8ns7ac1.5nc0lz10dt0.005bdump1adump1ens1',
@@ -494,33 +421,15 @@ def test_study_probe_pair_fields(module: str, pair: str | None,
 
     assert probe.pair_species == pair
     assert probe.minimum_image is True
-    if cutoff is None:
-        assert probe.contact_cutoff is None
-    else:
-        assert probe.contact_cutoff is not None
-        assert ProbeSpec.resolve(probe.contact_cutoff, info) == pytest.approx(
-            cutoff)
+    assert probe.contact_cutoff is not None
+    assert ProbeSpec.resolve(probe.contact_cutoff, info) == pytest.approx(
+        cutoff)
 
 
 @pytest.mark.parametrize('module, binders', [
     pytest.param('trans_foci_cyl', None, id='TransFociCyl'),
     pytest.param('trans_foci_cub', None, id='TransFociCub'),
-    # The research probe, the H-NS binding blocks: the distance
-    # matrices saved per frame. The cis threshold is 3, the maintainer's
-    # definition (thesis, chapter 5), chosen on 2026-11-08 over the research
-    # probe's 4. The cutoff and the inclusive comparison are the thesis's
-    # binding criterion, r <= r_cut,mp = 0.685 (Section 5.3, Table 5.1), chosen
-    # by the maintainer on 2026-11-04 over the research probe's 0.661 with a
-    # strict comparison.
-    pytest.param('hns_cub',
-                 BinderSpec('HnsPatch', 'HnsCore', cutoff=0.685,
-                            inclusive=True, cis_threshold=3,
-                            patches_per_binder=2, store_distances=True),
-                 id='HnsCub'),
 ])
-def test_study_probe_binders(module: str,
-                             binders: BinderSpec | None) -> None:
-    """The H-NS studies count their two-patch binders at the published
-    cutoff with the research cis threshold and keep the distance matrices;
-    the foci studies have no binders."""
+def test_study_probe_binders(module: str, binders: None) -> None:
+    """The foci studies have no binders."""
     assert _probe(module).binders == binders
