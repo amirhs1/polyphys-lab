@@ -56,10 +56,6 @@ def test_spec_selections_pick_the_species_of_a_real_window(
 
 
 @pytest.mark.parametrize('study, whole, expected', [
-    pytest.param('hns_cub', 'N200kbmm2nh30ac2l25epshc1nc10743ens1',
-                 {'nmon': 200, 'nhns': 30, 'dcrowd': 2.0, 'lcube': 50.0,
-                  'eps_hc': 1.0, 'ncrowd': 10743, 'ensemble_id': 1},
-                 id='HnsCub'),
     pytest.param('trans_foci_cub',
                  'al6nl5ml216ns400ac1nc112776l27dt0.005bdump2000adump5000'
                  'ens1',

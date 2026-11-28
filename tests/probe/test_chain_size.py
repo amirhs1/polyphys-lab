@@ -94,8 +94,7 @@ def test_real_chain_bonds_are_shorter_than_half_the_periodic_box(
         trajectory_arrays):
     """In every frame of a polymer dump, every bond of the chain spans less
     than half the box along each periodic direction: the wrapping splits no
-    chain. (Free H-NS proteins do cross the boundary of the periodic cube;
-    their core-patch bonds are not checked.)"""
+    chain."""
     probe = study_spec(real_polymer_whole.study).PROBE
     files = real_files(real_polymer_whole)
     universe = real_universe(files.topology, files.polymer)

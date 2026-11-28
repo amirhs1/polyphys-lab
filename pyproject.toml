@@ -37,14 +37,12 @@
         "polyphys_lab",
         "polyphys_lab.trans_foci_cyl",
         "polyphys_lab.trans_foci_cub",
-        "polyphys_lab.hns_cub",
     ]
 
 [tool.setuptools.package-dir]
     "polyphys_lab" = "polyphys_lab"
     "polyphys_lab.trans_foci_cyl" = "projects/trans_foci_cyl/python"
     "polyphys_lab.trans_foci_cub" = "projects/trans_foci_cub/python"
-    "polyphys_lab.hns_cub" = "projects/hns_cub/python"
 
 [tool.pytest.ini_options]
     addopts = "-ra --strict-markers --strict-config --import-mode=importlib"
