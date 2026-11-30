@@ -2,9 +2,9 @@
 
 The tests reduce the TransFociCub study's probe output with its specs and
 compare the result with the research code's: its ensemble averages, its
-space time series, and, from the tier B frames in ``tests/data/probe/``,
-a probe-and-reduce run of the same wholes. They are written blind and run
-only with the maintainer's data.
+space time series, its table of one row per whole, and, from the tier B
+frames in ``tests/data/probe/``, a probe-and-reduce run of the same
+wholes. They are written blind and run only with the maintainer's data.
 """
 import dataclasses
 import importlib
@@ -224,3 +224,85 @@ def test_space_tseries_from_spec_matches_the_research_code(  # pragma: no cover
     # check.
     pd.testing.assert_frame_equal(ours[theirs.columns], theirs, rtol=1e-10,
                                   atol=1e-12, check_dtype=False)
+
+
+def _without_last_t(prop):  # pragma: no cover
+    """A time series' name in a per-whole table: without its last T."""
+    head, _, tail = prop.rpartition("T")
+    return head + tail
+
+
+def _all_in_one_of_research_ens(spec, ens, tmp_path):  # pragma: no cover
+    """``all_in_one_wholes`` on a copy of the research code's ``ens`` stage
+    of one space, and the length of each whole's series by property.
+
+    The copy links the stage's time-series files and writes its whole
+    stamps, ``<space>-bug-whole-stamps.csv`` in the research layout, under
+    the name ``all_in_one_wholes`` reads, ``<space>-bug-stamps-whole.csv``,
+    with the research ``phi_c_bulk`` read as ``phi_bulk_c``. The research
+    table merged the stamps with the series without a topology suffix, so
+    none is given here.
+    """
+    from polyphys.analyze.pipeline import all_in_one_wholes
+
+    space = ens.name.split("-")[0]
+    copy = tmp_path / "analysis" / ens.name
+    copy.mkdir(parents=True)
+    lengths = {}
+    for prop in spec.tseries_properties:
+        paths = sorted(ens.glob(f"*-{spec.group}-{prop}.csv"))
+        for path in paths:
+            (copy / path.name).symlink_to(path)
+        lengths[prop] = pd.concat([pd.read_csv(path).count()
+                                   for path in paths])
+    (stamps,) = ens.glob(f"*-{spec.group}-whole-stamps.csv")
+    pd.read_csv(stamps).rename(columns={"phi_c_bulk": "phi_bulk_c"}).to_csv(
+        copy / f"{space}-{spec.group}-stamps-whole.csv", index=False)
+    return all_in_one_wholes([copy], spec), lengths
+
+
+@pytest.mark.private_data
+@pytest.mark.parametrize("source", ["study", "space"])
+def test_all_in_one_wholes_matches_the_research_rows(  # pragma: no cover
+        private_data_dir, tmp_path, source):
+    """all_in_one_wholes on a research ens stage gives its per-whole rows."""
+    spec = _study_module().SPEC
+    ens = _research_folder(private_data_dir, "analysis", "ens")
+    space = ens.name.split("-")[0]
+    # The research study table, and the space's own table as a second
+    # source; a row where the two disagree fails one of the two cases.
+    research = private_data_dir / "TransFociCub"
+    path = (research / "allInOne"
+            / f"allInOne-{spec.name}-{spec.group}-equilProps-whole.csv"
+            if source == "study"
+            else research / "analysis" / f"{space}-whole-equilProps.csv")
+    if not path.is_file():
+        pytest.skip(f"no research table {path}")
+    ours, lengths = _all_in_one_of_research_ens(spec, ens, tmp_path)
+    theirs = pd.read_csv(path)
+    # A research short name, parsed at its lineage and rebuilt, gives the
+    # current form.
+    theirs = theirs[theirs["space"].map(
+        lambda text: getattr(spec.parser(text, "space", spec.group),
+                             "space")) == space]
+    ours, theirs = ours.set_index("whole"), theirs.set_index("whole")
+
+    assert sorted(theirs.index) == sorted(ours.index)
+    theirs = theirs.loc[ours.index]
+    # -mean and the rounded fraction are float64 values computed the same
+    # way; the research -var is the population variance and its -sem the
+    # per-frame standard error, so they follow from our -var and each
+    # series' length n.
+    tolerance = {"rtol": 1e-10, "atol": 1e-12}
+    for prop in spec.tseries_properties:
+        out = _without_last_t(prop)
+        n = lengths[prop].loc[ours.index].to_numpy(dtype=float)
+        var = ours[f"{out}-var"].to_numpy(dtype=float)
+        np.testing.assert_allclose(theirs[f"{out}-mean"],
+                                   ours[f"{out}-mean"], **tolerance)
+        np.testing.assert_allclose(theirs[f"{out}-var"], var * (n - 1) / n,
+                                   **tolerance)
+        np.testing.assert_allclose(theirs[f"{out}-sem"], np.sqrt(var / n),
+                                   **tolerance)
+    np.testing.assert_allclose(theirs["phi_c_bulk_round"],
+                               ours["phi_bulk_c_round"], **tolerance)
