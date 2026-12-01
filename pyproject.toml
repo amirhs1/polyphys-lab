@@ -18,13 +18,19 @@
     ]
 
 [project.optional-dependencies]
+    # polyphys_lab.figures and the notebooks draw with seaborn.
+    figures = [
+        "seaborn>=0.13"
+    ]
     dev = [
+        "polyphys-lab[figures]",
         "pytest",
         "hypothesis",
         "flake8",
         "mypy",
         "pandas-stubs",
-        "scipy-stubs"
+        "scipy-stubs",
+        "types-seaborn"
     ]
 
 # Each study's python/ folder is one subpackage of polyphys_lab. Adding a
