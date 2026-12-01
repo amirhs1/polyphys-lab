@@ -304,5 +304,8 @@ def test_all_in_one_wholes_matches_the_research_rows(  # pragma: no cover
                                    **tolerance)
         np.testing.assert_allclose(theirs[f"{out}-sem"], np.sqrt(var / n),
                                    **tolerance)
-    np.testing.assert_allclose(theirs["phi_c_bulk_round"],
-                               ours["phi_bulk_c_round"], **tolerance)
+    # The research allInOne step added the rounded fraction, so the space
+    # table has no such column; only the study table is compared on it.
+    if source == "study":
+        np.testing.assert_allclose(theirs["phi_c_bulk_round"],
+                                   ours["phi_bulk_c_round"], **tolerance)
