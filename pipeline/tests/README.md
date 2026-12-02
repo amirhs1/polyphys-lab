@@ -21,6 +21,7 @@ ShellCheck is needed for one static test, which is skipped without it.
 | `test_common.sh`   | each function of `pipeline/lib/common.sh`                                                     |
 | `test_static.sh`   | every shell file parses and is ShellCheck-clean; no in-place edit, identity line, or address; the stage scripts' header |
 | `test_harness.sh`  | the harness itself: it reports a failure, and it isolates each test                           |
+| `test_extract.sh`  | the stage `3-extract`: its two steps and its submit script, on made-up run folders and tars   |
 
 Each stage's `README.md` lists that stage's own tests.
 
