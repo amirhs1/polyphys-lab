@@ -60,10 +60,11 @@ and the study's `runs/manifest.csv` says which run belongs to which.
   holds a restarted or continued run's parts as more tars beside it:
   `<run>_incomplete`, `<run>_res`, `<run>_res2nd`, and `<run>_cont`.
 - **`logs`**: `<space>-logs/` holds a copy of its LAMMPS log,
-  `<run>.log`, or, for a run of more than one job (a restart or a
-  continuation), one copy per job, `<run>.j<NN>.log`, in the order the
-  jobs ran. `3-extract` copies them from the run folder or the run tars,
-  which keep their own.
+  `log.lammps` as `<run>.log`, and, for a run of more than one job (a
+  restart or a continuation), a copy of each job's log under the name
+  its run folder gives it, such as `<run>.incomplete.log` or
+  `<run>.restart.log`. `3-extract` copies them from the run folder or the
+  run tar, which keeps its own.
 - **`trjs`**: `<space>-trjs/<run>/` holds one dump per segment of a
   segmented group, `<whole>.j<NN>.<topology>.<group>.lammpstrj`, with
   `NN` counting on across restarts and continuations; one dump of each
