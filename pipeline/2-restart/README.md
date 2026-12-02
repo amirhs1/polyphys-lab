@@ -1,5 +1,5 @@
 # 2-restart
 
-Finds incomplete runs, builds their restart folders, and merges the segments of a run.
+Finds incomplete runs and builds their restart folders.
 
 Not written yet.
