@@ -41,7 +41,7 @@ polyphys-lab/
     2-restart/          find incomplete runs and restart them
     3-extract/          extract logs and trajectories, merge a restart's segments
     4-probe/            one job: per-frame observables for a study
-    5-reduce/           one job: from probes to the allInOne tables
+    5-reduce/           two jobs: from probes to the allInOne tables
     6-archive/          compress, archive, and move data
     tests/              shell tests of the stages
   projects/             one folder per study
