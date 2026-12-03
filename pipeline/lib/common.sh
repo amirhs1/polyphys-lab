@@ -147,6 +147,44 @@ lab_load_cluster_conf() {
     lab_log "read site settings from ${conf}"
 }
 
+# lab_python_env: load LAB_PYTHON_MODULES with `module load`, in the order
+# given, then activate LAB_PYTHON_ENV; either may be empty or unset. Die
+# with code 2 when a module name is not usable, no `module` command
+# exists, the load fails, or LAB_PYTHON_ENV holds no bin/activate. The
+# caller's `set -u` is restored.
+lab_python_env() {
+    local mods=() mod nounset=0
+    [[ $- != *u* ]] || nounset=1
+    read -r -a mods <<<"${LAB_PYTHON_MODULES:-}"
+    for mod in "${mods[@]}"; do
+        [[ "${mod}" =~ ^[A-Za-z0-9][A-Za-z0-9._/+-]*$ ]] ||
+            lab_die -c 2 "not a module name in LAB_PYTHON_MODULES: '${mod}'"
+    done
+    if [[ -n "${LAB_PYTHON_ENV:-}" && ! -f "${LAB_PYTHON_ENV}/bin/activate" ]]; then
+        lab_die -c 2 "LAB_PYTHON_ENV holds no bin/activate: ${LAB_PYTHON_ENV}"
+    fi
+    if ((${#mods[@]})); then
+        if ! declare -F module >/dev/null && ! command -v module >/dev/null; then
+            lab_die -c 2 "LAB_PYTHON_MODULES is set, and there is no module command"
+        fi
+        # Module and activate scripts read variables that may be unset.
+        set +u
+        if ! module load "${mods[@]}"; then
+            ((nounset == 0)) || set -u
+            lab_die -c 2 "module load ${mods[*]} failed"
+        fi
+        ((nounset == 0)) || set -u
+        lab_log "loaded the modules ${mods[*]}"
+    fi
+    if [[ -n "${LAB_PYTHON_ENV:-}" ]]; then
+        set +u
+        # shellcheck source=/dev/null
+        source "${LAB_PYTHON_ENV}/bin/activate"
+        ((nounset == 0)) || set -u
+        lab_log "activated ${LAB_PYTHON_ENV}"
+    fi
+}
+
 # --- Finding a study: study.conf ----------------------------------------
 
 lab__list() { # lab__list GLOB_PREFIX GLOB_SUFFIX: the names that match

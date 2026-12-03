@@ -165,14 +165,7 @@ done
 
 # The Python environment of the driver, and the study's topology.
 lab_load_cluster_conf
-if [[ -n "${LAB_PYTHON_ENV:-}" ]]; then
-    [[ -f "${LAB_PYTHON_ENV}/bin/activate" ]] ||
-        lab_die -c 2 "LAB_PYTHON_ENV holds no bin/activate: ${LAB_PYTHON_ENV}"
-    set +u
-    # shellcheck source=/dev/null
-    source "${LAB_PYTHON_ENV}/bin/activate"
-    set -u
-fi
+lab_python_env
 python="${LAB_PROBE_PYTHON:-python}"
 command -v "${python}" >/dev/null || lab_die -c 2 "no Python found: ${python}"
 topology="$("${python}" -c 'import importlib, sys

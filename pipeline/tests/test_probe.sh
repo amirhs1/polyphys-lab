@@ -372,9 +372,22 @@ test_probe_activates_the_environment() {
     _p_probe --group bug
     assert_status 0
     assert_exists "${T}/activated"
+    ! stub_calls module | grep -qF 'module load' ||
+        fail "module loads: $(stub_calls module)"
     echo "LAB_PYTHON_ENV=\"${T}/none\"" >"${LAB_CLUSTER_CONF}"
     _p_probe --group bug
     assert_status 2
+}
+
+# LAB_PYTHON_MODULES, when set, are loaded before the spec is read.
+test_probe_loads_the_modules() {
+    _p_setup
+    _p_run w1ens1.ring w1ens1.ring.bug.lammpstrj
+    echo 'LAB_PYTHON_MODULES="gcc arrow"' >"${LAB_CLUSTER_CONF}"
+    _p_probe --group bug
+    assert_status 0
+    [[ "$(stub_calls module | cut -f2 | grep -F 'module load')" == "module load gcc arrow" ]] ||
+        fail "module loads: $(stub_calls module)"
 }
 
 # --- submit.sh ------------------------------------------------------------
