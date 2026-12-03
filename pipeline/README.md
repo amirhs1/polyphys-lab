@@ -9,7 +9,7 @@ tables. Stage numbers are execution order.
 | `2-restart/`  | finds incomplete runs and restarts them                         |
 | `3-extract/`  | extracts logs and trajectories, merges a restart's segments     |
 | `4-probe/`    | one job: per-frame observables for a study                      |
-| `5-reduce/`   | one job: from probes to the `allInOne` tables                   |
+| `5-reduce/`   | two jobs: from probes to the `allInOne` tables                  |
 | `6-archive/`  | compresses, archives, and moves data                            |
 
 `lib/` holds the shell functions the stages share, and `tests/` their

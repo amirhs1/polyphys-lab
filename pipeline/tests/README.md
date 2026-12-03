@@ -23,6 +23,7 @@ ShellCheck is needed for one static test, which is skipped without it.
 | `test_harness.sh`  | the harness itself: it reports a failure, and it isolates each test                           |
 | `test_extract.sh`  | the stage `3-extract`: its two steps and its submit script, on made-up run folders and tars   |
 | `test_probe.sh`    | the stage `4-probe`: its job and its submit script, on made-up `trjs/` trees and a stub driver |
+| `test_reduce.sh`   | the stage `5-reduce`: its two jobs and its submit script, on made-up `probes/` trees and a stub driver |
 
 Each stage's `README.md` lists that stage's own tests.
 
