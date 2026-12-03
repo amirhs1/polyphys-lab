@@ -29,6 +29,11 @@ SCRATCH_DIR="${HOME}/scratch"
 PROJECT_DIR="${HOME}/CHANGE_ME"
 
 # --- Software ---------------------------------------------------------
+# The modules a Python step loads with `module load`, in this order,
+# before LAB_PYTHON_ENV is activated: for example a compiler, then the
+# module that provides PyArrow on a site where the pip wheel of PyArrow
+# does not work. Separated by spaces; leave empty to load none.
+LAB_PYTHON_MODULES=""
 # The Python environment that has `polyphys_lab` installed. Leave empty
 # to use what is already active. The modules a LAMMPS run loads are its
 # variant's MODULES, in study.conf.

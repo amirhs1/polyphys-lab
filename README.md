@@ -32,12 +32,14 @@ tested workflow.
 polyphys-lab/
   pyproject.toml        pins a released polyphys
   polyphys_lab/         the package root
+    tables.py           reads a study's tables and reshapes them for figures
+    figures.py          the house style and the figure functions
   config/               cluster.conf.example: the one place for site settings
   pipeline/             general stages; no study name appears in here
     lib/                shared shell functions
     1-simulate/         generate a sweep, submit it, check completion
-    2-restart/          find incomplete runs, restart them, merge segments
-    3-extract/          extract trajectories
+    2-restart/          find incomplete runs and restart them
+    3-extract/          extract logs and trajectories, merge a restart's segments
     4-probe/            one job: per-frame observables for a study
     5-reduce/           one job: from probes to the allInOne tables
     6-archive/          compress, archive, and move data
@@ -52,7 +54,7 @@ polyphys-lab/
       slurm/            thin wrappers that call pipeline/
       notebooks/        the study's notebooks
       runs/manifest.csv one row per run
-  notebooks/            plot settings and notebooks shared by the studies
+  notebooks/            the template a study's figure notebook starts from
   tests/                the layout checks and the cross-study spec and
                         template checks
     probe/, analyze/,   the studies' specs run on real frames, and the
@@ -73,6 +75,13 @@ python -m pip install -e '.[dev]'
 
 Each study's `python/` folder is then importable as `polyphys_lab.<study>`, for
 example `polyphys_lab.trans_foci_cub.spec`.
+
+The figure functions and the notebooks need seaborn, from the `figures` extra,
+which `dev` includes:
+
+```bash
+python -m pip install -e '.[figures]'
+```
 
 ## Checks
 
@@ -116,8 +125,8 @@ records the checks or human review applied to each part:
 | --------------------------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------- |
 | `projects/<study>/lammps/`, `projects/<study>/runs/`            | Supervised | CI: the template checks; maintainer review of every line                                                             |
 | `projects/<study>/python/`, `tests/`, `tools/`, `polyphys_lab/` | Supervised | CI: flake8, mypy, pytest on Python 3.14, and the tests against PolyPhys `main`; maintainer review of every line      |
-| `pipeline/`, `projects/<study>/slurm/`, `config/`               | Supervised | CI: ShellCheck and shell tests; no stage script yet, and nothing run on a cluster; maintainer review of every line   |
-| `notebooks/`, `projects/<study>/notebooks/`                     | Supervised | No notebook yet; maintainer review of every line                                                                     |
+| `pipeline/`, `projects/<study>/slurm/`, `config/`               | Supervised | CI: ShellCheck and shell tests on made-up runs; nothing run on a cluster; maintainer review of every line            |
+| `notebooks/`, `projects/<study>/notebooks/`                     | Supervised | CI: the notebook check, through pytest; maintainer review of every line                                              |
 | `.github/workflows/`, `pyproject.toml`                          | Supervised | CI on every pull request; maintainer review of every line                                                            |
 
 Nothing that handles security, credentials, private data, or published results,
