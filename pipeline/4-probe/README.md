@@ -49,9 +49,10 @@ skips the dumps done and redoes the ones that failed.
 
 ## What it needs
 
-- `config/cluster.conf`. When its `LAB_PYTHON_ENV` is set, that
-  environment is activated first; otherwise the Python that is active is
-  used. The environment has `polyphys_lab` installed.
+- `config/cluster.conf`. Its `LAB_PYTHON_MODULES`, when set, are loaded
+  first, in their order; then its `LAB_PYTHON_ENV`, when set, is
+  activated; otherwise the Python that is active is used. The
+  environment has `polyphys_lab` installed.
 - The study's spec, `polyphys_lab.<study>.spec`, for its topology, and the
   study's driver, `polyphys_lab.<study>.driver`.
 - GNU parallel.

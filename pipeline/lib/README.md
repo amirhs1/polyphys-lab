@@ -63,6 +63,7 @@ stdout stays free for a stage's own output.
 | `lab_check_name KIND VALUE`            | exits 2 unless VALUE matches `^[a-z0-9][a-z0-9_]*$`                                                                                                   |
 | `lab_study_conf VAR STUDY VARIANT`     | sets VAR to `<projects>/<STUDY>/lammps/<VARIANT>/study.conf`, where `<projects>` is `LAB_PROJECTS_DIR`, else the lab's `projects/`; exits 2 and lists the studies or the variants that exist when one is missing |
 | `lab_load_study STUDY VARIANT`         | sources that `study.conf`, and exits 2 unless its `STUDY` and `VARIANT` are the arguments                                                             |
+| `lab_python_env`                       | loads `LAB_PYTHON_MODULES` with `module load`, in their order, then activates `LAB_PYTHON_ENV`; either may be empty; exits 2 when a module name is not usable, there is no `module` command, the load fails, or the environment has no `bin/activate`; keeps the caller's `set -u` |
 
 A study kept in another repository sets `LAB_PROJECTS_DIR` to that
 repository's `projects/` before it calls a stage. `cluster.conf` and

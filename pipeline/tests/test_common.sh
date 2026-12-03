@@ -118,6 +118,86 @@ EOF
     assert_content "${T}/out" "GOOD=unset"
 }
 
+# --- The Python environment ---------------------------------------------
+
+# _env_setup: a module stub and an environment whose activation both
+# append a line to $T/order.
+_env_setup() {
+    stub module "echo \"module \$*\" >>\"${T}/order\""
+    mkdir -p "${T}/env/bin"
+    echo "echo activated >>\"${T}/order\"" >"${T}/env/bin/activate"
+}
+
+# The modules load in their order, in one call, before the environment
+# is activated.
+test_python_env_loads_modules_before_activating() {
+    _env_setup
+    run_with_lib 'set -u; LAB_PYTHON_MODULES="gcc arrow"; LAB_PYTHON_ENV="${T}/env"; lab_python_env'
+    assert_status 0
+    assert_content "${T}/order" "module load gcc arrow
+activated"
+}
+
+# With both settings empty or unset, nothing is loaded or activated.
+test_python_env_empty_settings_do_nothing() {
+    _env_setup
+    run_with_lib 'set -u; LAB_PYTHON_MODULES=""; lab_python_env; echo reached'
+    assert_status 0
+    assert_content "${T}/out" "reached"
+    assert_not_called module
+    assert_missing "${T}/order"
+}
+
+# A failed module load is refused, and the environment is not activated.
+test_python_env_failed_load_is_refused() {
+    _env_setup
+    stub module "exit 1"
+    run_with_lib 'LAB_PYTHON_MODULES="nosuchmodule"; LAB_PYTHON_ENV="${T}/env"; lab_python_env; echo reached'
+    assert_status 2
+    assert_empty "${T}/out"
+    assert_match "${T}/err" 'module load nosuchmodule failed'
+    assert_missing "${T}/order"
+}
+
+# A module name with a character outside a module name is refused, and
+# nothing is loaded.
+test_python_env_bad_module_name_is_refused() {
+    _env_setup
+    run_with_lib 'LAB_PYTHON_MODULES="gcc ar;row"; lab_python_env; echo reached'
+    assert_status 2
+    assert_match "${T}/err" 'not a module name'
+    assert_not_called module
+}
+
+# Modules without a module command are refused.
+test_python_env_no_module_command_is_refused() {
+    unstub module
+    run_with_lib 'LAB_PYTHON_MODULES="gcc"; lab_python_env; echo reached'
+    assert_status 2
+    assert_match "${T}/err" 'no module command'
+}
+
+# An environment without bin/activate is refused before any module loads.
+test_python_env_without_activate_is_refused() {
+    _env_setup
+    run_with_lib 'LAB_PYTHON_MODULES="gcc"; LAB_PYTHON_ENV="${T}/none"; lab_python_env; echo reached'
+    assert_status 2
+    assert_match "${T}/err" 'holds no bin/activate'
+    assert_not_called module
+}
+
+# The caller's set -u is on again after the loads and the activation,
+# and stays off when the caller had it off.
+test_python_env_restores_nounset() {
+    _env_setup
+    run_with_lib 'set -u; LAB_PYTHON_MODULES="gcc"; LAB_PYTHON_ENV="${T}/env"; lab_python_env; [[ $- == *u* ]] && echo on'
+    assert_status 0
+    assert_content "${T}/out" "on"
+    run_with_lib 'set +u; LAB_PYTHON_MODULES="gcc"; LAB_PYTHON_ENV="${T}/env"; lab_python_env; [[ $- == *u* ]] || echo off'
+    assert_status 0
+    assert_content "${T}/out" "off"
+}
+
 # lab_require names every unset, empty, or placeholder variable at once.
 test_require_names_every_fault() {
     run_with_lib <<'EOF'
