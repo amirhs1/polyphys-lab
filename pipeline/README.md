@@ -30,7 +30,7 @@ and the study's `runs/manifest.csv` says which run belongs to which.
 
 ```text
 <root>/
-├── simsAll/<space>-simsAll/<run>/                   1-simulate, 2-restart: one run folder per run
+├── simsAll/<space>-simsAll/<run>/                   1-simulate: one run folder per run; 2-restart: its parts, beside it
 ├── logs/<space>-logs/                               3-extract: a copy of the runs' LAMMPS logs
 ├── trjs/<space>-trjs/<run>/                         3-extract: the run's dumps, decompressed, and its end-of-run data file
 ├── probes/<space>-<group>-probe/<name>/             4-probe: one folder per probed whole or segment
@@ -47,7 +47,9 @@ and the study's `runs/manifest.csv` says which run belongs to which.
 - A folder's name holds the space, the phase, and, inside `probes` and
   `analysis`, the group and the stage, and nothing else. A round, a
   replicate batch, a status, or a cluster goes in a record beside the
-  data, never in a folder's name.
+  data, never in a folder's name. The parts of a restarted run in
+  `simsAll` are the one exception: `<run>-incomplete`, the run that
+  stopped, and `<run>-restart<N>`, its restarts.
 - A restart or a continuation is the next segment of the same whole, not
   a new run: its dumps continue the whole's `j` numbering.
 
@@ -56,8 +58,11 @@ and the study's `runs/manifest.csv` says which run belongs to which.
 - **`simsAll`**: `<space>-simsAll/<run>/` holds its inputs, logs, SLURM
   output, restart files, data files, and dumps, the segmented ones
   gzipped. In an archived study the run folder is one tar, `<run>.tar` or
-  `<run>.tar.gz`, in the same `<space>-simsAll/`. An older archive also
-  holds a restarted or continued run's parts as more tars beside it:
+  `<run>.tar.gz`, in the same `<space>-simsAll/`. A run that `2-restart`
+  restarted has, in place of its run folder, the part folders
+  `<run>-incomplete` and `<run>-restart<N>`, until its parts are put
+  together. An older archive also holds a restarted or continued run's
+  parts as more tars beside it:
   `<run>_incomplete`, `<run>_res`, `<run>_res2nd`, and `<run>_cont`.
 - **`logs`**: `<space>-logs/` holds a copy of its LAMMPS log,
   `log.lammps` as `<run>.log`, and, for a run of more than one job (a

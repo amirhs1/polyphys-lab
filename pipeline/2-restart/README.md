@@ -1,5 +1,206 @@
 # 2-restart
 
-Finds incomplete runs and builds their restart folders.
+Restarts the runs of a variant that stopped before their end. For each one
+it makes a restart folder beside the stopped run, from the variant's
+`restart.lmp` and the run's latest usable restart file, and submits it.
+It works in `simsAll/<space>-simsAll/`, the folders that
+`pipeline/README.md`, "Where a study's data sits", describes.
 
-Not written yet.
+Not run on a cluster yet: the scripts are tested on a made-up study, with
+stubs in place of `sbatch`, `sacct`, and the study's parser
+(`pipeline/tests/test_restart.sh`). On a workstation, with a LAMMPS newer
+than the runs' own and a copy of one variant's inputs with shortened run
+lengths, one run was stopped by hand after its third production loop
+began, and the restart folder that `prepare.sh` made for it ran from the
+start of that loop to the run's last step.
+
+## Files
+
+| File         | Does                                                          |
+| ------------ | ------------------------------------------------------------- |
+| `prepare.sh` | on a login node: makes the restart folder of each stopped run |
+| `submit.sh`  | on a login node: submits each restart folder's job            |
+
+The job is `1-simulate`'s `production.sh`: a restart folder holds its
+input as `input.lmp`, as a run folder does. The stage also calls
+`1-simulate`'s `check.sh`, `sweep.sh`, `header.sh`, and `resources.sh`.
+
+## The folders
+
+```text
+simsAll/<space>-simsAll/
+├── <run>-incomplete/   the stopped run: the run folder, renamed, with every file as it was
+├── <run>-restart1/     the first restart
+└── <run>-restart2/     a second one, when the first stopped too
+```
+
+- A run that is restarted has no folder `<run>/`: `3-extract` reads no
+  part folder, so a run whose parts are not put together yet is absent
+  from `trjs/`, not half there.
+- Putting the parts together into `<run>/` is not this stage's: no
+  script of the lab does it yet.
+- `1-simulate`'s `generate.sh` makes no new folder for such a run, and
+  its `submit.sh` skips it.
+
+## Running it
+
+On the cluster, from any folder, with the lab cloned at `LAB_DIR`:
+
+```bash
+bash "${LAB_DIR}/pipeline/2-restart/prepare.sh" STUDY VARIANT --root ROOT --dry-run
+bash "${LAB_DIR}/pipeline/2-restart/prepare.sh" STUDY VARIANT --root ROOT
+LAB_DRY_RUN=1 bash "${LAB_DIR}/pipeline/2-restart/submit.sh" STUDY VARIANT --root ROOT
+bash "${LAB_DIR}/pipeline/2-restart/submit.sh" STUDY VARIANT --root ROOT
+bash "${LAB_DIR}/pipeline/1-simulate/check.sh" STUDY VARIANT --root ROOT --sacct
+```
+
+- `ROOT` is the study's root, and `--run GLOB`, repeatable, limits a
+  script to the runs whose name matches a pattern, as in `1-simulate`.
+- The variant needs a `restart.lmp` beside its `production.lmp`, and its
+  `study.conf` the setting `EQUILIBRATION_STEPS`; without either,
+  `prepare.sh` refuses.
+- A restart that stops too is restarted the same way: run the two
+  scripts again.
+
+Each script prints one tab-separated line per run on stdout, and its
+messages on stderr. It exits 0 when every run is done, 1 when one had an
+error, and 2 when it refused to start.
+
+## Step 1: `prepare.sh`
+
+**Which runs.** It asks `1-simulate`'s `check.sh --sacct`, and takes the
+runs whose status is `FAILED`: a job that ended, by its job line or by
+SLURM's accounting, without completing. Every other run is listed as
+`SKIP` with its status and reason, and left alone; a job that is pending
+or running is `UNFINISHED`, and is never restarted.
+
+**The production timeline** is read from the stopped run's own
+`input.lmp`:
+
+- production starts at step S, the sum of the variables that
+  `EQUILIBRATION_STEPS` names;
+- it has `n_loops` loops of `loop_steps` steps, so loop m + 1 starts at
+  step S + m × `loop_steps`.
+
+Each is the whole number of the input's first `index` or `equal`
+definition of that variable. An input that does not give them, or that
+gives another `loop_steps` than `restart.lmp` sets, is an error for its
+run.
+
+**The restart file** is `restarts/restart.<i>.<step>` of replicate `i`:
+the latest one whose step is the start of a production loop that is
+still to run, in the newest part that has one. The loop that was
+interrupted is run again whole.
+
+- A file inside a loop, an empty file, and a file at the run's last step
+  are not taken.
+- A restart that wrote no such file is restarted from the part before
+  it.
+- A failed run with no such file in any part is `NOT_RESTARTABLE`, and
+  nothing is made or renamed: a run whose minimize job failed, or that
+  stopped before its first loop wrote a restart file.
+- The stage cannot tell a restart file that LAMMPS did not finish
+  writing from a whole one; LAMMPS refuses such a file when the restart
+  job reads it.
+
+**The restart folder** `<run>-restart<N>` holds an empty `restarts/` and
+`input.lmp`: the variant's `restart.lmp`, whole, under these lines.
+
+| Line                                    | Is                                                        |
+| --------------------------------------- | --------------------------------------------------------- |
+| `variable restart_file string <path>`   | the restart file, by its path from the restart folder     |
+| `variable nloop equal <n>`              | the production loops left, `n_loops` − m                  |
+| `variable last_loop_steps equal <n>`    | `loop_steps`: the run ends on the step where it would have |
+| the run's header                        | what `1-simulate`'s `header.sh` writes for `restart.lmp`  |
+
+The restart file is not copied: the path points into the part that wrote
+it, `../<run>-incomplete/restarts/` or `../<run>-restart<k>/restarts/`.
+
+**What it changes.** Before the first restart folder of a run is put in
+place, the stopped run's folder `<run>` is renamed `<run>-incomplete`;
+no file in it is changed. The restart folder is written under a
+temporary name, `.<run>-restart<N>.part.<pid>`, and renamed once whole.
+Nothing is overwritten.
+
+```text
+status  space  run  restart folder  restart file  loops left  reason
+```
+
+`status` is `NEW`, `NOT_RESTARTABLE`, `SKIP`, `ERROR`, or, in the dry
+run, `DRY`. The dry run writes and renames nothing under the root.
+
+## Step 2: `submit.sh`
+
+For each run with a folder `<run>-incomplete`, it submits the newest
+restart folder, when that folder has no job yet: `production.sh`, on one
+node, with the folder as the job's working folder, the name
+`<run>-restart<N>`, and the output `slurm-<jobid>.out`.
+
+**Cores and memory** are those of the run's size class
+(`1-simulate`'s `resources.sh`).
+
+**The time** is estimated from the job that stopped, the one whose
+restart file the folder reads:
+
+1. the speed is the mean of the timesteps per second on the
+   `Performance` lines of that job's `log.lammps`, without the first
+   line;
+2. the steps left are (`nloop` − 1) × `loop_steps` + `last_loop_steps`,
+   from the restart folder's `input.lmp`;
+3. the time is the steps left over the speed, times a margin, 1.30
+   unless `--margin FACTOR` gives another, in whole minutes, a part of a
+   minute counted as one.
+
+The estimate is used when it is below the size class's time. Otherwise,
+and when the log has fewer than two `Performance` lines, the time is the
+size class's. The last column of the report says which: `estimate` or
+`size class`.
+
+**Once per restart.** After a submission the restart folder holds
+`jobs.tsv`, as a run folder does. A folder with a `jobs.tsv` or a
+`slurm-*.out` is listed as `SKIP`. A run that was never restarted has no
+line.
+
+No account and no address is passed (`lab_sbatch` refuses both). With
+`LAB_DRY_RUN=1` the `sbatch` commands go to stderr, and nothing is
+submitted or written.
+
+```text
+status  run  restart folder  job  cores  memory per core  time  time from
+```
+
+`status` is `SUBMITTED`, `SKIP`, `ERROR`, or `DRY`. When a run's
+submission fails, the other runs are still submitted.
+
+## Checking a restart
+
+`1-simulate`'s `check.sh` gives a restarted run the status of its newest
+part, by the same rule as a run folder, and names the part in the
+reason. So a restart that ran to its end makes its run `COMPLETE`, and
+one that stopped makes it `FAILED`, for `prepare.sh` to take again.
+
+## What it never does
+
+- It changes no file of a stopped run, copies no restart file or dump,
+  and deletes nothing but its own temporary folder of a restart it could
+  not finish making.
+- It restarts no run whose job SLURM does not report as ended, and
+  cancels nothing.
+- It writes no log, and changes none: each part keeps its own
+  `log.lammps`.
+- It changes no input: a restart's `input.lmp` is the variant's
+  `restart.lmp`, whole, under its header.
+
+## Tests
+
+`pipeline/tests/test_restart.sh`, on a made-up study of three runs:
+
+- `prepare.sh`: the restart folder, byte for byte, and the rename; the
+  choice of the restart file; the runs it leaves; the accounting; the
+  dry run; a second and a third restart; the timeline it needs; the
+  refusals;
+- `1-simulate` on a restarted run: `check.sh` on the newest part, and on
+  part folders it cannot read; `generate.sh` and `submit.sh`;
+- `submit.sh`: the job, its resources, and the record; the estimate, its
+  margin, and its cap; the forms of a time limit; the stopped job it
+  reads; a failed `sbatch`; the refusals.

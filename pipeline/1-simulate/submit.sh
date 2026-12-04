@@ -1,8 +1,8 @@
 #!/bin/bash
 # Submits a variant's runs, each from its run folder: minimize.sh where the
 # folder holds a minimize input, then production.sh once it has succeeded
-# (--dependency=afterok). A run's resources are its size class's, from the
-# variant's study.conf. pipeline/1-simulate/README.md is the runbook.
+# (--dependency=afterok). A run's resources are its size class's, from
+# resources.sh. pipeline/1-simulate/README.md is the runbook.
 #
 #   submit.sh STUDY VARIANT --root DIR [--run GLOB]...
 #
@@ -19,22 +19,6 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 
 usage() {
     lab_die -c 2 "usage: submit.sh STUDY VARIANT --root DIR [--run GLOB]..."
-}
-
-# keyword_value NAME KEYWORD: the whole number that follows KEYWORD in a
-# run's name, where KEYWORD starts the name or follows a digit; nothing
-# when there is none.
-keyword_value() {
-    [[ "$1" =~ (^|[0-9])$2([0-9]+)([^0-9.]|\.[^0-9]|$) ]] || return 0
-    printf '%s' "$((10#${BASH_REMATCH[2]}))"
-}
-
-# check_resources WHAT CORES MEMORY TIME: refuse a row that sbatch could
-# not take.
-check_resources() {
-    [[ "${2-}" =~ ^[1-9][0-9]*$ && "${3-}" =~ ^[1-9][0-9]*[KMGT]?$ &&
-        "${4-}" =~ ^([0-9]+-)?[0-9]+(:[0-9]+){0,2}$ ]] ||
-        lab_die -c 2 "$1 is not cores, memory per core, and time: '${*:2}'"
 }
 
 # submit_job: lab_sbatch --parsable with the given arguments. Sets JOB to
@@ -76,42 +60,15 @@ while (($#)); do
 done
 [[ -n "${root_arg}" ]] || usage
 
-unset RESOURCES NOCROWD_RESOURCES MINIMIZE_RESOURCES PARTICLE_COLUMNS CROWD_KEYWORD
-lab_load_study "${study}" "${variant}"
-lab_require PARTICLE_COLUMNS NOCROWD_RESOURCES MINIMIZE_RESOURCES
-if [[ "$(declare -p RESOURCES 2>/dev/null)" != "declare -a"* ]] || ((${#RESOURCES[@]} == 0)); then
-    lab_die -c 2 "study.conf sets no RESOURCES rows"
-fi
-[[ "${CROWD_KEYWORD:-}" =~ ^[A-Za-z]*$ ]] ||
-    lab_die -c 2 "not a keyword in study.conf: '${CROWD_KEYWORD}'"
-for row in "${RESOURCES[@]}"; do
-    read -r -a r <<<"${row}"
-    [[ "${r[0]-}" =~ ^[0-9]+$ ]] || lab_die -c 2 "not a RESOURCES row: '${row}'"
-    check_resources "the RESOURCES row '${row}'" "${r[@]:1}"
-done
-read -r -a nocrowd <<<"${NOCROWD_RESOURCES}"
-check_resources NOCROWD_RESOURCES "${nocrowd[@]}"
-read -r -a minimize <<<"${MINIMIZE_RESOURCES}"
-check_resources MINIMIZE_RESOURCES "${minimize[@]}"
-
 [[ -d "${root_arg}/simsAll" ]] ||
     lab_die -c 2 "${root_arg} holds no simsAll/; --root is a study's root"
 ROOT="$(cd "${root_arg}" && pwd -P)"
 
 sweep="$("${BASH}" "${here}/sweep.sh" "${study}" "${variant}")" || exit 2
 mapfile -t lines <<<"${sweep}"
-IFS=$'\t' read -r -a head <<<"${lines[0]}"
-columns=("${head[@]:2}")
-read -r -a pcols <<<"${PARTICLE_COLUMNS[*]}"
-particle_at=()
-for name in "${pcols[@]}"; do
-    found=""
-    for k in "${!columns[@]}"; do
-        [[ "${columns[k]}" != "${name}" ]] || found="${k}"
-    done
-    [[ -n "${found}" ]] || lab_die -c 2 "PARTICLE_COLUMNS names ${name}, which is no column of SWEEP"
-    particle_at+=("${found}")
-done
+# The tables of resources are checked before any job is submitted.
+minimize_line="$("${BASH}" "${here}/resources.sh" "${study}" "${variant}" --minimize)" || exit 2
+IFS=$'\t' read -r -a minimize <<<"${minimize_line}"
 
 failed=0 matched=0
 for line in "${lines[@]:1}"; do
@@ -131,6 +88,17 @@ for line in "${lines[@]:1}"; do
     for dir in "${ROOT}"/simsAll/*-simsAll/"${run}"; do
         [[ -d "${dir}" ]] && dirs+=("${dir}")
     done
+    if ((${#dirs[@]} == 0)); then
+        # A run that 2-restart took over has part folders and no run folder.
+        for dir in "${ROOT}"/simsAll/*-simsAll/"${run}"-*; do
+            [[ -d "${dir}" ]] && dirs+=("${dir##*/}")
+        done
+        if ((${#dirs[@]})); then
+            lab_log "${run}: restarted (${dirs[*]}); skipped"
+            printf 'SKIP\t%s\t-\t-\t-\t-\t-\n' "${run}"
+            continue
+        fi
+    fi
     if ((${#dirs[@]} != 1)); then
         lab__error "${run}: ${#dirs[@]} run folders under ${ROOT}/simsAll; generate.sh makes the one"
         printf 'ERROR\t%s\t-\t-\t-\t-\t-\n' "${run}"
@@ -157,32 +125,15 @@ for line in "${lines[@]:1}"; do
     fi
 
     # The size class.
-    count=0 bad=""
-    for k in "${particle_at[@]}"; do
-        value="${f[k + 2]}"
-        [[ "${value}" =~ ^[0-9]+$ ]] || bad="${columns[k]}='${value}'"
-        [[ -n "${bad}" ]] || count=$((count + 10#${value}))
-    done
-    class=()
-    if [[ -n "${bad}" ]]; then
-        lab__error "${run}: not a particle count: ${bad}"
-    elif [[ -n "${CROWD_KEYWORD:-}" && "$(keyword_value "${run}" "${CROWD_KEYWORD}")" == 0 ]]; then
-        class=("${nocrowd[@]}")
-    else
-        for row in "${RESOURCES[@]}"; do
-            read -r -a r <<<"${row}"
-            if ((count <= r[0])); then
-                class=("${r[@]:1}")
-                break
-            fi
-        done
-        ((${#class[@]})) || lab__error "${run}: no RESOURCES row holds ${count} particles"
-    fi
-    if ((${#class[@]} == 0)); then
+    rc=0
+    class_line="$("${BASH}" "${here}/resources.sh" "${study}" "${variant}" "${run}" <<<"${sweep}")" || rc=$?
+    ((rc != 2)) || exit 2
+    if ((rc)); then
         printf 'ERROR\t%s\t-\t-\t-\t-\t-\n' "${run}"
         failed=1
         continue
     fi
+    IFS=$'\t' read -r -a class <<<"${class_line}"
 
     min_job="-" pro_job="-" status=SUBMITTED dep=()
     [[ "${LAB_DRY_RUN:-}" != 1 ]] || status=DRY

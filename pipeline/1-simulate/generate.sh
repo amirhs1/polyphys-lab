@@ -5,8 +5,8 @@
 #
 #   generate.sh STUDY VARIANT --root DIR [--run GLOB]... [--dry-run]
 #
-# stdout, tab-separated, one line per run: status (NEW, EXISTS, ERROR, or
-# DRY in a dry run), space, run. Exit codes: 0 every run done, 1 a run
+# stdout, tab-separated, one line per run: status (NEW, EXISTS, RESTARTED,
+# ERROR, or DRY in a dry run), space, run. Exit codes: 0 every run done, 1 a run
 # failed, 2 refused.
 set -euo pipefail
 # shellcheck source=../lib/common.sh
@@ -18,61 +18,12 @@ usage() {
     lab_die -c 2 "usage: generate.sh STUDY VARIANT --root DIR [--run GLOB]... [--dry-run]"
 }
 
-# The sweep columns that the inputs read under another name; ens is
-# written as i, the run's replicate, and seed_group as randseed,
-# seed_group + i.
-declare -A RENAME=([m_big]=mass2 [ens]=i [seed_group]=randseed)
-NUMBER='^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$'
-WORD='^[A-Za-z][A-Za-z0-9_]*$'
-
-# index_names INPUT: the names that INPUT itself defines as index
-# variables, one per line.
-index_names() {
-    sed 's/#.*//' "$1" |
-        awk '$1 == "variable" && $3 == "index" { print $2 }'
-}
-
-# header INPUT RUN I VALUES...: the lines written at the top of a run's
-# copy of INPUT, one variable per column: `index` for a name that INPUT
-# defines as an index variable, so that its own line and a -var on the
-# command line still work; otherwise `equal` for a number and `string`
-# for a word.
-header() {
-    local input="$1" run="$2" i="$3" k name value style indexed
-    shift 3
-    indexed=" $(index_names "${input}" | tr '\n' ' ')"
-    printf '# The sweep row of %s (%s, variant %s), written by 1-simulate.\n' \
-        "${run}" "${STUDY}" "${VARIANT}"
-    for k in "${!COLUMNS[@]}"; do
-        name="${COLUMNS[k]}" value="${*:k+1:1}"
-        case "${name}" in
-            ens) value="${i}" ;;
-            seed_group) value=$((10#${value} + i)) ;;
-        esac
-        name="${RENAME[${name}]:-${name}}"
-        if [[ ! "${value}" =~ ${NUMBER} && ! "${value}" =~ ${WORD} ]]; then
-            lab__error "${run}: ${name} is neither a number nor a word: '${value}'"
-            return 1
-        elif [[ "${indexed}" == *" ${name} "* ]]; then
-            style=index
-        elif [[ "${value}" =~ ${NUMBER} ]]; then
-            style=equal
-        else
-            style=string
-        fi
-        printf 'variable %s %s %s\n' "${name}" "${style}" "${value}"
-    done
-}
-
-# build DIR RUN I VALUES...: write the run's files into DIR, a new folder.
+# build DIR RUN RELAX: write the run's files into DIR, a new folder. RELAX
+# is the run's relax_steps, or nothing.
 build() {
-    local dir="$1" run="$2" i="$3" relax="" k
-    shift 3
-    for k in "${!COLUMNS[@]}"; do
-        [[ "${COLUMNS[k]}" != relax_steps ]] || relax="${*:k+1:1}"
-    done
+    local dir="$1" run="$2" relax="$3"
     mkdir -p -- "${dir}/restarts" || return 1
-    { header "${VARIANT_DIR}/production.lmp" "${run}" "${i}" "$@" &&
+    { "${BASH}" "${here}/header.sh" "${study}" "${variant}" production.lmp "${run}" <<<"${sweep}" &&
         cat -- "${VARIANT_DIR}/production.lmp"; } \
         >"${dir}/input.lmp" || return 1
     if [[ "${relax}" == shared ]]; then
@@ -80,7 +31,7 @@ build() {
     else
         cp -- "${START_DIR}/${START_DATA}" "${dir}/" || return 1
         if [[ -f "${VARIANT_DIR}/minimize.lmp" ]]; then
-            { header "${VARIANT_DIR}/minimize.lmp" "${run}" "${i}" "$@" &&
+            { "${BASH}" "${here}/header.sh" "${study}" "${variant}" minimize.lmp "${run}" <<<"${sweep}" &&
                 cat -- "${VARIANT_DIR}/minimize.lmp"; } \
                 >"${dir}/minimize_initial_config.lmp" || return 1
         fi
@@ -196,7 +147,10 @@ fi
 failed=0
 for line in "${runs[@]}"; do
     IFS=$'\t' read -r -a f <<<"${line}"
-    run="${f[0]}" i="${f[1]}"
+    run="${f[0]}" relax=""
+    for k in "${!COLUMNS[@]}"; do
+        [[ "${COLUMNS[k]}" != relax_steps ]] || relax="${f[k + 2]}"
+    done
     space="${space_of[${run}]:-}"
     if [[ -z "${space}" ]]; then
         lab__error "${run}: the parser gave no space"
@@ -206,6 +160,16 @@ for line in "${runs[@]}"; do
     fi
     parent="${ROOT}/simsAll/${space}-simsAll"
     final="${parent}/${run}"
+    # A run that 2-restart took over has part folders and no run folder.
+    parts=()
+    for path in "${parent}/${run}"-*; do
+        [[ -d "${path}" ]] && parts+=("${path##*/}")
+    done
+    if ((${#parts[@]})) && [[ ! -e "${final}" ]]; then
+        lab_log "${run}: restarted (${parts[*]}); nothing is made"
+        printf 'RESTARTED\t%s\t%s\n' "${space}" "${run}"
+        continue
+    fi
     if ((dry_run)); then
         tmp="${scratch}/${run}"
     else
@@ -213,7 +177,7 @@ for line in "${runs[@]}"; do
         tmp="${parent}/.${run}.part.$$"
     fi
     status=NEW
-    if ! build "${tmp}" "${run}" "${i}" "${f[@]:2}"; then
+    if ! build "${tmp}" "${run}" "${relax}"; then
         status=ERROR
     elif [[ -e "${final}" ]]; then
         if differ="$(same "${tmp}" "${final}")"; then

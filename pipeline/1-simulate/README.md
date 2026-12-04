@@ -22,6 +22,8 @@ studies ran to their end with shortened run lengths.
 | `production.sh` | a job, in a run folder: LAMMPS on `input.lmp`                         |
 | `check.sh`      | on a login node: one line per run, with its status; `2-restart` calls it |
 | `sweep.sh`      | prints a variant's runs; the three scripts above the jobs read it     |
+| `header.sh`     | prints the header of a run's copy of an input; `2-restart` calls it  |
+| `resources.sh`  | prints the resources of a run's size class; `2-restart` calls it     |
 
 The job scripts carry no `#SBATCH` line: `submit.sh` passes each job's
 tasks, memory, and time from the variant's `study.conf`.
@@ -85,7 +87,8 @@ start file, and no `minimize_initial_config.lmp`.
 whole of the group of the study's spec.
 
 **The header** is one LAMMPS `variable` line per column of the run's
-row, in the columns' order, above the unchanged input:
+row, in the columns' order, above the unchanged input. `header.sh`
+prints it, for one run and one input of the variant:
 
 - The variable has the column's name, with three exceptions: `m_big` is
   written as `mass2`, `ens` as `i` with the run's replicate, and
@@ -114,8 +117,10 @@ run is an `ERROR`.
 status  space  run
 ```
 
-`status` is `NEW`, `EXISTS`, `ERROR`, or, in the dry run, `DRY`. The dry
-run writes nothing under the root.
+`status` is `NEW`, `EXISTS`, `RESTARTED`, `ERROR`, or, in the dry run,
+`DRY`. The dry run writes nothing under the root. A run is `RESTARTED`
+when `2-restart` took it over: it has part folders, `<run>-incomplete`
+and `<run>-restart<N>`, and no run folder, and none is made.
 
 ## Step 2: `submit.sh`
 
@@ -131,7 +136,8 @@ folder:
    `--kill-on-invalid-dep=yes`: it starts only when the minimization
    succeeded, and is cancelled when it failed.
 
-**The size class.** A run's number of particles is the sum of the
+**The size class.** `resources.sh` prints its cores, memory per core,
+and time for one run. A run's number of particles is the sum of the
 columns that `PARTICLE_COLUMNS` names. A run whose name has a zero after
 `CROWD_KEYWORD` takes `NOCROWD_RESOURCES`; any other run takes the first
 row of `RESOURCES` whose `max_particles` is not below its number. A run
@@ -141,7 +147,7 @@ larger than every row is an error.
 one line per job: `minimize` or `production`, the job id, and the time.
 A folder with a `jobs.tsv`, a `slurm-*.out`, or a `minimize-*.out` is
 listed as `SKIP` and not submitted again: a run that stopped is
-`2-restart`'s.
+`2-restart`'s. So is a run that `2-restart` took over.
 
 No account and no address is passed (`lab_sbatch` refuses both). With
 `LAB_DRY_RUN=1` the `sbatch` commands go to stderr, and nothing is
@@ -185,9 +191,14 @@ status  space  run  production job  reason
 | `FAILED`        | a job line with another code; code 0 without that end of the log; a minimize job whose job line gives another code; or, with `--sacct`, a job with no job line that SLURM ended |
 | `UNFINISHED`    | submitted, with no job line yet: the job is pending or running, or it ended without one    |
 | `NOT_SUBMITTED` | the run has no folder, or its folder has no record of a submission                        |
-| `AMBIGUOUS`     | more than one `slurm-*.out` in the folder, or more than one folder of the run under `simsAll/` |
+| `AMBIGUOUS`     | more than one `slurm-*.out` in the folder, more than one folder of the run under `simsAll/`, or part folders that cannot be read |
 | `LEGACY`        | a job line without the lab's begin block, whose code says nothing                         |
 
+- A run that `2-restart` took over has no run folder, and has the
+  status of its newest part, `<run>-restart<N>`, or `<run>-incomplete`
+  when it has no restart folder yet; the reason ends with the part's
+  name. Part folders that are not one stopped run and its restarts,
+  numbered from 1, or that sit beside a run folder, are `AMBIGUOUS`.
 - A run is never counted as complete because a file is missing or
   cannot be read: every run of the variant has a line, and each case
   that is not `COMPLETE` gives its reason.
@@ -222,3 +233,6 @@ status  space  run  production job  reason
   a submitted run skipped; the dry run; a failed `sbatch`; the refusals;
 - the job scripts: the modules, the LAMMPS command, and the exit code;
 - `check.sh`: each status; the accounting; that it changes nothing.
+
+`pipeline/tests/test_restart.sh` tests what the stage does with a run
+that `2-restart` took over.
