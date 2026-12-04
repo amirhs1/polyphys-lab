@@ -1,6 +1,8 @@
 #!/bin/bash
 # Says, for each run of a variant, whether it completed. Reads the run
-# folders and changes nothing; 2-restart calls it too.
+# folders and changes nothing; 2-restart calls it too. A run that
+# 2-restart took over has the status of its newest part folder, which
+# the reason then names.
 # pipeline/1-simulate/README.md is the runbook.
 #
 #   check.sh STUDY VARIANT --root DIR [--run GLOB]... [--sacct]
@@ -15,7 +17,9 @@
 #   UNFINISHED     submitted, with no job line yet: pending, running, or
 #                  ended without one
 #   NOT_SUBMITTED  no run folder, or no record of a submission in it
-#   AMBIGUOUS      more than one run folder, or more than one slurm-*.out
+#   AMBIGUOUS      more than one run folder, or more than one slurm-*.out,
+#                  or part folders that are not one stopped run and its
+#                  restarts
 #   LEGACY         a job line without the lab's begin block, whose code
 #                  says nothing
 # With --sacct, a job with no job line or a failed one is looked up in
@@ -111,6 +115,56 @@ classify() {
     esac
 }
 
+# locate RUN: sets FOLDER to the folder that says the run's status: its
+# run folder, or the newest part of a run that 2-restart took over
+# (RUN-incomplete, then RUN-restart1, RUN-restart2, ...). Where the
+# folders of the run cannot be read as one of the two, FOLDER is empty,
+# and STATUS and REASON are set.
+locate() {
+    local run="$1" dir part n max=0 whole=() stopped=() other=() parents=()
+    local -A restart=()
+    FOLDER=""
+    for dir in "${ROOT}"/simsAll/*-simsAll/"${run}" "${ROOT}"/simsAll/*-simsAll/"${run}"-*; do
+        [[ -d "${dir}" ]] || continue
+        part="${dir##*/}"
+        part="${part#"${run}"}"
+        if [[ -z "${part}" ]]; then
+            whole+=("${dir}")
+        elif [[ "${part}" == -incomplete ]]; then
+            stopped+=("${dir}")
+        elif [[ "${part}" =~ ^-restart([1-9][0-9]*)$ && -z "${restart[${BASH_REMATCH[1]}]+x}" ]]; then
+            n="${BASH_REMATCH[1]}"
+            restart["${n}"]="${dir}"
+            ((n <= max)) || max="${n}"
+        else
+            other+=("${dir##*/}")
+        fi
+        parents+=("${dir%/*}")
+    done
+    STATUS=AMBIGUOUS
+    if ((${#parents[@]} == 0)); then
+        STATUS=NOT_SUBMITTED REASON="no run folder"
+    elif ((${#other[@]})); then
+        REASON="not the name of a part, or a part found twice: ${other[*]}"
+    elif ((${#whole[@]} > 1)); then
+        REASON="${#whole[@]} run folders"
+    elif ((${#stopped[@]} + ${#restart[@]} == 0)); then
+        FOLDER="${whole[0]}"
+    elif ((${#whole[@]})); then
+        REASON="a run folder beside its part folders"
+    elif ((${#stopped[@]} != 1)); then
+        REASON="${#stopped[@]} folders ${run}-incomplete"
+    elif ((${#restart[@]} != max)); then
+        REASON="the restart folders are not numbered 1 to ${max}"
+    elif [[ -n "$(printf '%s\n' "${parents[@]}" | sort -u | tail -n +2)" ]]; then
+        REASON="the part folders are in more than one space"
+    elif ((max)); then
+        FOLDER="${restart[${max}]}"
+    else
+        FOLDER="${stopped[0]}"
+    fi
+}
+
 (($# >= 2)) || usage
 study="$1" variant="$2"
 shift 2
@@ -155,20 +209,17 @@ for line in "${lines[@]:1}"; do
         ((keep)) || continue
     fi
     matched=1
-    dirs=()
-    for dir in "${ROOT}"/simsAll/*-simsAll/"${run}"; do
-        [[ -d "${dir}" ]] && dirs+=("${dir}")
-    done
     space="-" JOB="-"
-    if ((${#dirs[@]} == 0)); then
-        STATUS=NOT_SUBMITTED REASON="no run folder"
-    elif ((${#dirs[@]} > 1)); then
-        STATUS=AMBIGUOUS REASON="${#dirs[@]} run folders"
-    else
-        space="${dirs[0]%/*}"
+    locate "${run}"
+    if [[ -n "${FOLDER}" ]]; then
+        space="${FOLDER%/*}"
         space="${space##*/}"
         space="${space%-simsAll}"
-        classify "${dirs[0]}"
+        classify "${FOLDER}"
+        if [[ "${FOLDER##*/}" != "${run}" ]]; then
+            [[ "${REASON}" != - ]] || REASON=""
+            REASON+="${REASON:+ }(in ${FOLDER##*/})"
+        fi
     fi
     tally["${STATUS}"]=$((${tally[${STATUS}]:-0} + 1))
     printf '%s\t%s\t%s\t%s\t%s\n' "${STATUS}" "${space}" "${run}" "${JOB}" "${REASON}"
