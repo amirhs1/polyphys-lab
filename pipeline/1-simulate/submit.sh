@@ -106,6 +106,12 @@ for line in "${lines[@]:1}"; do
         continue
     fi
     dir="${dirs[0]}"
+    # A run folder put together from a restarted run's parts holds no job.
+    if [[ -f "${dir}/assembled.tsv" ]]; then
+        lab_log "${run}: restarted and assembled; skipped"
+        printf 'SKIP\t%s\t-\t-\t-\t-\t-\n' "${run}"
+        continue
+    fi
     if [[ ! -f "${dir}/input.lmp" ]]; then
         lab__error "${run}: no input.lmp in ${dir}"
         printf 'ERROR\t%s\t-\t-\t-\t-\t-\n' "${run}"

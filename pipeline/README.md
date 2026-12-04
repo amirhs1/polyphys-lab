@@ -6,7 +6,7 @@ tables. Stage numbers are execution order.
 | Stage         | Does                                                            |
 | ------------- | --------------------------------------------------------------- |
 | `1-simulate/` | generates a sweep, submits it, checks completion                |
-| `2-restart/`  | finds incomplete runs and restarts them                         |
+| `2-restart/`  | restarts incomplete runs, and puts a run's parts together       |
 | `3-extract/`  | extracts logs and trajectories, merges a restart's segments     |
 | `4-probe/`    | one job: per-frame observables for a study                      |
 | `5-reduce/`   | two jobs: from probes to the `allInOne` tables                  |
@@ -30,7 +30,7 @@ and the study's `runs/manifest.csv` says which run belongs to which.
 
 ```text
 <root>/
-├── simsAll/<space>-simsAll/<run>/                   1-simulate: one run folder per run; 2-restart: its parts, beside it
+├── simsAll/<space>-simsAll/<run>/                   1-simulate: one run folder per run; 2-restart: a restarted run's parts, and its run folder put together from them
 ├── logs/<space>-logs/                               3-extract: a copy of the runs' LAMMPS logs
 ├── trjs/<space>-trjs/<run>/                         3-extract: the run's dumps, decompressed, and its end-of-run data file
 ├── probes/<space>-<group>-probe/<name>/             4-probe: one folder per probed whole or segment
@@ -60,16 +60,21 @@ and the study's `runs/manifest.csv` says which run belongs to which.
   gzipped. In an archived study the run folder is one tar, `<run>.tar` or
   `<run>.tar.gz`, in the same `<space>-simsAll/`. A run that `2-restart`
   restarted has, in place of its run folder, the part folders
-  `<run>-incomplete` and `<run>-restart<N>`, until its parts are put
-  together. An older archive also holds a restarted or continued run's
-  parts as more tars beside it:
-  `<run>_incomplete`, `<run>_res`, `<run>_res2nd`, and `<run>_cont`.
+  `<run>-incomplete` and `<run>-restart<N>`. Once its last restart ran
+  to the end, `2-restart` puts them together into `<run>/`, beside
+  them: hard links to the parts' segmented dumps, under the whole's `j`
+  numbers, to the data file, and to each part's log, as
+  `<run>.incomplete.log` and `<run>.restart<N>.log`; the merged dump of
+  each other group; and the record `assembled.tsv`. An older archive
+  also holds a restarted or continued run's parts as more tars beside
+  it: `<run>_incomplete`, `<run>_res`, `<run>_res2nd`, and `<run>_cont`.
 - **`logs`**: `<space>-logs/` holds a copy of its LAMMPS log,
   `log.lammps` as `<run>.log`, and, for a run of more than one job (a
   restart or a continuation), a copy of each job's log under the name
   its run folder gives it, such as `<run>.incomplete.log` or
-  `<run>.restart.log`. `3-extract` copies them from the run folder or the
-  run tar, which keeps its own.
+  `<run>.restart.log`. A run that `2-restart` put together has no
+  `<run>.log`, only its parts' logs. `3-extract` copies them from the
+  run folder or the run tar, which keeps its own.
 - **`trjs`**: `<space>-trjs/<run>/` holds one dump per segment of a
   segmented group, `<whole>.j<NN>.<topology>.<group>.lammpstrj`, with
   `NN` counting on across restarts and continuations; one dump of each

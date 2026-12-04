@@ -467,6 +467,28 @@ test_rewrite_replaces_only_on_success() {
     [[ -z "${left}" ]] || fail "temporary file left: ${left}"
 }
 
+# --- Dumps --------------------------------------------------------------
+
+# lab_merge_dumps writes the stopped dump's frames up to and including
+# the restart's first timestep, then the restart's frames after its
+# first, prints the counts, and writes nothing when the restart starts at
+# no timestep of the stopped dump.
+test_merge_dumps_cuts_at_the_restart() {
+    local t
+    for t in 0 10 20 30; do printf 'ITEM: TIMESTEP\n%s\nITEM: ATOMS id\ns%s\n' "${t}" "${t}"; done >"${W}/s"
+    for t in 20 30 40; do printf 'ITEM: TIMESTEP\n%s\nITEM: ATOMS id\nr%s\n' "${t}" "${t}"; done >"${W}/r"
+    for t in 25 35; do printf 'ITEM: TIMESTEP\n%s\nITEM: ATOMS id\nr%s\n' "${t}" "${t}"; done >"${W}/r25"
+    run_with_lib 'lab_merge_dumps s r out'
+    assert_status 0
+    assert_content "${T}/out" "20 3 1 2"
+    [[ "$(grep -E '^[sr][0-9]+$' "${W}/out" | tr '\n' ' ')" == "s0 s10 s20 r30 r40 " ]] ||
+        fail "the merged frames: $(grep -E '^[sr][0-9]+$' "${W}/out" | tr '\n' ' ')"
+    run_with_lib 'lab_merge_dumps s r25 out25'
+    assert_status 1
+    assert_missing "${W}/out25"
+    [[ -z "$(find "${W}" -name '.out25.part.*')" ]] || fail "a partial output is left"
+}
+
 # --- Submitting ---------------------------------------------------------
 
 # lab_sbatch under LAB_DRY_RUN=1 prints the command and calls nothing.

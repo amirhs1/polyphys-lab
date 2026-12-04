@@ -3,8 +3,10 @@
 Restarts the runs of a variant that stopped before their end. For each one
 it makes a restart folder beside the stopped run, from the variant's
 `restart.lmp` and the run's latest usable restart file, and submits it.
-It works in `simsAll/<space>-simsAll/`, the folders that
-`pipeline/README.md`, "Where a study's data sits", describes.
+Once the last restart of a run ran to its end, it puts the run's parts
+together into the run folder. It works in `simsAll/<space>-simsAll/`,
+the folders that `pipeline/README.md`, "Where a study's data sits",
+describes.
 
 Not run on a cluster yet: the scripts are tested on a made-up study, with
 stubs in place of `sbatch`, `sacct`, and the study's parser
@@ -12,18 +14,21 @@ stubs in place of `sbatch`, `sacct`, and the study's parser
 than the runs' own and a copy of one variant's inputs with shortened run
 lengths, one run was stopped by hand after its third production loop
 began, and the restart folder that `prepare.sh` made for it ran from the
-start of that loop to the run's last step.
+start of that loop to the run's last step. `assemble.sh` was run on
+made-up part folders only, never on a run's own.
 
 ## Files
 
 | File         | Does                                                          |
 | ------------ | ------------------------------------------------------------- |
 | `prepare.sh` | on a login node: makes the restart folder of each stopped run |
-| `submit.sh`  | on a login node: submits each restart folder's job            |
+| `submit.sh`  | on a login node: submits each restart folder's job, or, with `--assemble`, `assemble.sh` |
+| `assemble.sh` | a job: makes the run folder of each restarted run that ran to its end |
 
-The job is `1-simulate`'s `production.sh`: a restart folder holds its
-input as `input.lmp`, as a run folder does. The stage also calls
-`1-simulate`'s `check.sh`, `sweep.sh`, `header.sh`, and `resources.sh`.
+A restart's job is `1-simulate`'s `production.sh`: a restart folder
+holds its input as `input.lmp`, as a run folder does. The stage also
+calls `1-simulate`'s `check.sh`, `sweep.sh`, `header.sh`, and
+`resources.sh`. `assemble.sh` requests 1 task, 1 CPU, 1G, and 1 day.
 
 ## The folders
 
@@ -31,16 +36,16 @@ input as `input.lmp`, as a run folder does. The stage also calls
 simsAll/<space>-simsAll/
 ├── <run>-incomplete/   the stopped run: the run folder, renamed, with every file as it was
 ├── <run>-restart1/     the first restart
-└── <run>-restart2/     a second one, when the first stopped too
+├── <run>-restart2/     a second one, when the first stopped too
+└── <run>/              the run, put together from its parts once the last restart ran to its end
 ```
 
-- A run that is restarted has no folder `<run>/`: `3-extract` reads no
-  part folder, so a run whose parts are not put together yet is absent
-  from `trjs/`, not half there.
-- Putting the parts together into `<run>/` is not this stage's: no
-  script of the lab does it yet.
+- A run that is restarted has no folder `<run>/` until `assemble.sh`
+  makes it: `3-extract` reads no part folder, so a run whose parts are
+  not put together yet is absent from `trjs/`, not half there.
 - `1-simulate`'s `generate.sh` makes no new folder for such a run, and
-  its `submit.sh` skips it.
+  its `submit.sh` skips it, before and after its parts are put
+  together.
 
 ## Running it
 
@@ -52,6 +57,8 @@ bash "${LAB_DIR}/pipeline/2-restart/prepare.sh" STUDY VARIANT --root ROOT
 LAB_DRY_RUN=1 bash "${LAB_DIR}/pipeline/2-restart/submit.sh" STUDY VARIANT --root ROOT
 bash "${LAB_DIR}/pipeline/2-restart/submit.sh" STUDY VARIANT --root ROOT
 bash "${LAB_DIR}/pipeline/1-simulate/check.sh" STUDY VARIANT --root ROOT --sacct
+bash "${LAB_DIR}/pipeline/2-restart/assemble.sh" STUDY VARIANT --root ROOT --dry-run
+bash "${LAB_DIR}/pipeline/2-restart/submit.sh" STUDY VARIANT --root ROOT --assemble
 ```
 
 - `ROOT` is the study's root, and `--run GLOB`, repeatable, limits a
@@ -61,6 +68,9 @@ bash "${LAB_DIR}/pipeline/1-simulate/check.sh" STUDY VARIANT --root ROOT --sacct
   `prepare.sh` refuses.
 - A restart that stops too is restarted the same way: run the two
   scripts again.
+- The last two lines are for the runs whose newest restart `check.sh`
+  gives as `COMPLETE`: the dry run of `assemble.sh`, on a login node,
+  then its job.
 
 Each script prints one tab-separated line per run on stdout, and its
 messages on stderr. It exits 0 when every run is done, 1 when one had an
@@ -179,15 +189,86 @@ part, by the same rule as a run folder, and names the part in the
 reason. So a restart that ran to its end makes its run `COMPLETE`, and
 one that stopped makes it `FAILED`, for `prepare.sh` to take again.
 
+## Step 3: `assemble.sh`
+
+**Which runs.** It asks `1-simulate`'s `check.sh`, and takes the runs
+that have a folder `<run>-incomplete` and whose status is `COMPLETE`:
+the newest restart ran to its end. Every other run is listed as `SKIP`
+with the reason, and left alone.
+
+**Which part gives a loop.** The stopped run starts at loop 1. A restart
+starts at loop m + 1, where m is `n_loops`, from the stopped run's
+`input.lmp`, less the `nloop` of the restart's own `input.lmp`. Loop j
+is taken from the newest part that starts at or before it: a later part
+ran every loop from its own first one again, so the loop that was
+interrupted, and any after it, is dropped from the part that stopped.
+
+**What `<run>/` holds.** Only the files below; no input, restart file,
+or SLURM output.
+
+| File                                   | Is                                                                       |
+| -------------------------------------- | ------------------------------------------------------------------------ |
+| a segment, `<whole>.j<NN>.<rest>`      | a hard link to the dump of loop j in the part that gives it              |
+| a dump with no `.j<k>.` in its name    | the dumps of the parts that give a loop, merged, oldest first            |
+| `<run>.all.data`                       | a hard link to the newest part's                                         |
+| `<run>.incomplete.log`, `<run>.restart<N>.log` | a hard link to each part's `log.lammps`                          |
+| `assembled.tsv`                        | the record: one line per file and part it comes from                     |
+
+- **Names.** A restart's dumps hold `.restart` before `.lammpstrj`, and
+  its segments are numbered from 1: `<whole>.j<k>.<rest>.restart.lammpstrj.gz`
+  of a restart that starts at loop m + 1 is the whole's segment m + k.
+  `NN` is padded with zeros to the width of `n_loops`, as LAMMPS pads a
+  loop variable, whatever the width of the restart's own numbers. A dump
+  of a restart folder without `.restart` in its name is not read.
+- **The merge** is `lab_merge_dumps` (`pipeline/lib/README.md`), the rule
+  of `3-extract`'s `merge.sh`: the frames up to and including the first
+  timestep of the next part, then that part's frames after its first.
+  When one part gives every loop, its dump is linked, not merged. A
+  compressed dump is not merged: it is an error for its run.
+- **Logs.** No log is written, merged, or changed, and `<run>/` holds
+  no `log.lammps`: `3-extract` copies each part's log to `logs/` under
+  its name here, and no `<run>.log`. A part that gives no loop gives its
+  log and nothing else.
+- **A hard link** is a second name for the same file: it takes no room,
+  and needs the parts and `<run>/` in one file system, which they are.
+  A link is not a copy: changing the file under one name changes it
+  under the other.
+
+**How it writes.** The folder is made under a temporary name,
+`.<run>.part.<pid>`, and renamed once whole. A run folder that exists is
+never changed: when it holds this assembly's record and files it is
+`KEPT`, and otherwise it is an `ERROR`. A run is an `ERROR`, with no
+folder made, when a part does not hold the dump of a loop it gives, a
+part's `input.lmp` does not give its loops, or a merge fails. A job that
+is killed can leave its temporary folder behind; it is no run folder,
+and no stage reads it.
+
+**The parts stay.** `assemble.sh` changes and removes nothing in a part
+folder. `check.sh` gives an assembled run as `COMPLETE`, from the
+record, with or without the parts beside it.
+
+```text
+status  space  run  files  parts  reason
+```
+
+`status` is `NEW`, `KEPT`, `SKIP`, `ERROR`, or, in the dry run, `DRY`;
+`files` counts the files of `<run>/` without the record. The dry run
+writes nothing under the root. `submit.sh --assemble` submits the job
+with the same `--run` patterns, prints its id, and with `LAB_DRY_RUN=1`
+only prints the `sbatch` command on stderr. The job's output is
+`assemble-<jobid>.out`, in the folder it is submitted from.
+
 ## What it never does
 
-- It changes no file of a stopped run, copies no restart file or dump,
-  and deletes nothing but its own temporary folder of a restart it could
-  not finish making.
+- It changes no file of a stopped run or of a restart, copies no
+  restart file or dump, and deletes nothing but its own temporary folder
+  of a restart or a run folder it could not finish making.
 - It restarts no run whose job SLURM does not report as ended, and
   cancels nothing.
 - It writes no log, and changes none: each part keeps its own
   `log.lammps`.
+- It overwrites no run folder, and assembles no run whose newest part
+  did not run to its end.
 - It changes no input: a restart's `input.lmp` is the variant's
   `restart.lmp`, whole, under its header.
 
@@ -201,6 +282,13 @@ one that stopped makes it `FAILED`, for `prepare.sh` to take again.
   refusals;
 - `1-simulate` on a restarted run: `check.sh` on the newest part, and on
   part folders it cannot read; `generate.sh` and `submit.sh`;
+- `assemble.sh`: the run folder, its links, its merged dump, and its
+  record, byte for byte, with the parts unchanged; two restarts; a part
+  that gives no loop; the padding; the runs it leaves; the dry run; the
+  errors; no overwrite; the refusals;
+- the other stages on an assembled run: `check.sh`, with and without
+  the parts; `generate.sh`, both `submit.sh`, and `prepare.sh`;
+  `3-extract`'s `extract.sh`;
 - `submit.sh`: the job, its resources, and the record; the estimate, its
   margin, and its cap; the forms of a time limit; the stopped job it
-  reads; a failed `sbatch`; the refusals.
+  reads; a failed `sbatch`; the refusals; `--assemble`.
