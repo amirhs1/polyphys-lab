@@ -36,60 +36,6 @@ is_compressed() {
     [[ "${magic}" == 1f8b* || "${magic}" == 425a68 ]]
 }
 
-# merge_dumps STOPPED RESTART OUT: write OUT by the rule. Prints
-# "<T_r> <kept from stopped> <dropped from stopped> <taken from restart>",
-# or an error on stderr and returns 1, with no OUT.
-merge_dumps() {
-    local stopped="$1" restart="$2" out="$3" tr counts tmp
-    tr="$(awk 'want { print $1; exit } /^ITEM: TIMESTEP/ { want = 1 }' "${restart}")"
-    if [[ ! "${tr}" =~ ^[0-9]+$ ]]; then
-        lab__error "no first timestep in ${restart}"
-        return 1
-    fi
-    tmp="$(dirname -- "${out}")/.${out##*/}.part.$$"
-    # Pass 1, the stopped dump: frames up to and including T_r. Pass 2, the
-    # restart: every frame after its first. A frame starts at its
-    # "ITEM: TIMESTEP" line; the timestep is the next line's value.
-    if ! counts="$(awk -v tr="${tr}" -v out="${tmp}" '
-        FNR == 1 { file++; frame = 0; head = 0
-                   if ($0 !~ /^ITEM: TIMESTEP/) { bad = "no ITEM: TIMESTEP on line 1 of " FILENAME; exit 1 } }
-        /^ITEM: TIMESTEP/ { frame++; head = 1; held = $0; next }
-        head == 1 {
-            head = 0
-            if ($1 !~ /^[0-9]+$/) { bad = "no timestep after line " FNR - 1 " of " FILENAME; exit 1 }
-            t = $1 + 0
-            if (frame > 1 && t <= last) { bad = "timestep " t " does not increase in " FILENAME; exit 1 }
-            last = t
-            if (file == 1) {
-                keep = (t <= tr)
-                if (keep) { kept++; if (t == tr) found = 1 } else dropped++
-            } else {
-                keep = (frame > 1)
-                if (keep) taken++
-            }
-            if (keep) {
-                if (have && t <= prev) { bad = "the merged timesteps do not increase at " t; exit 1 }
-                print held > out; print > out; have = 1; prev = t
-            }
-            next
-        }
-        keep { print > out }
-        END {
-            if (bad != "") { print bad > "/dev/stderr"; exit 1 }
-            if (!found) { print "the restart starts at " tr ", which is no timestep of the stopped dump" > "/dev/stderr"; exit 1 }
-            if (!taken) { print "the restart has no frame after its first" > "/dev/stderr"; exit 1 }
-            print tr, kept, dropped, taken
-        }' "${stopped}" "${restart}")"; then
-        rm -f -- "${tmp}"
-        return 1
-    fi
-    mv -f -- "${tmp}" "${out}" || {
-        rm -f -- "${tmp}"
-        return 1
-    }
-    printf '%s' "${counts}"
-}
-
 # merge_row SPACE RUN STOPPED RESTART OUTPUT: one row; prints its line.
 merge_row() {
     local space="$1" run="$2" s="$3" r="$4" o="$5" dir counts
@@ -114,7 +60,7 @@ merge_row() {
     if [[ -e "${dir}/${o}" ]]; then
         # Merged before: kept when a fresh merge gives the same bytes.
         local check="${dir}/.${o}.check.$$"
-        if counts="$(merge_dumps "${dir}/${s}" "${dir}/${r}" "${check}")" &&
+        if counts="$(lab_merge_dumps "${dir}/${s}" "${dir}/${r}" "${check}")" &&
             cmp -s -- "${check}" "${dir}/${o}"; then
             rm -f -- "${check}"
             # shellcheck disable=SC2086  # four numbers, split on purpose
@@ -127,7 +73,7 @@ merge_row() {
         printf 'ERROR\t%s\t%s\t%s\t-\n' "${space}" "${run}" "${o}"
         return 1
     fi
-    if ! counts="$(merge_dumps "${dir}/${s}" "${dir}/${r}" "${dir}/${o}")"; then
+    if ! counts="$(lab_merge_dumps "${dir}/${s}" "${dir}/${r}" "${dir}/${o}")"; then
         lab__error "${space} ${run}: the merge of ${s} and ${r} failed"
         printf 'ERROR\t%s\t%s\t%s\t-\n' "${space}" "${run}" "${o}"
         return 1

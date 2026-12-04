@@ -160,12 +160,14 @@ for line in "${runs[@]}"; do
     fi
     parent="${ROOT}/simsAll/${space}-simsAll"
     final="${parent}/${run}"
-    # A run that 2-restart took over has part folders and no run folder.
+    # A run that 2-restart took over has part folders, and no run folder
+    # until its parts are put together into one with an assembly record.
     parts=()
     for path in "${parent}/${run}"-*; do
         [[ -d "${path}" ]] && parts+=("${path##*/}")
     done
-    if ((${#parts[@]})) && [[ ! -e "${final}" ]]; then
+    [[ ! -f "${final}/assembled.tsv" ]] || parts+=("${run}/assembled.tsv")
+    if ((${#parts[@]})) && [[ ! -e "${final}" || -f "${final}/assembled.tsv" ]]; then
         lab_log "${run}: restarted (${parts[*]}); nothing is made"
         printf 'RESTARTED\t%s\t%s\n' "${space}" "${run}"
         continue

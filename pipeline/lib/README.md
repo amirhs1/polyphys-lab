@@ -138,6 +138,20 @@ Program finished with exit code <code> at: <UTC time>
   is then in SLURM's accounting, which `lab_job_state` reads after the job.
   The harness stubs `sacct`.
 
+### Dumps
+
+`lab_merge_dumps STOPPED RESTART OUT` writes the dump `OUT` from the dump
+of a job that stopped and the dump of its restart. T_r is the timestep
+of the restart's first frame: `OUT` holds the stopped dump's frames up
+to and including T_r, then the restart's frames after its first. A
+timestep is read only on the line after `ITEM: TIMESTEP`. It prints T_r
+and the frames kept from the stopped dump, dropped from it, and taken
+from the restart. It returns 1, with no `OUT`, when T_r is no timestep
+of the stopped dump, the restart has no frame after its first, a dump
+does not start with `ITEM: TIMESTEP`, or the timesteps of a dump or of
+`OUT` do not increase. The inputs are plain text, and are kept.
+`3-extract`'s `merge.sh` and `2-restart`'s `assemble.sh` call it.
+
 ### Submitting
 
 `lab_sbatch [SBATCH ARGS...] SCRIPT [ARGS...]` calls `sbatch` with these
