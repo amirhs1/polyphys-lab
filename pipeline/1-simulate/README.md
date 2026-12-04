@@ -120,9 +120,9 @@ status  space  run
 `status` is `NEW`, `EXISTS`, `RESTARTED`, `ERROR`, or, in the dry run,
 `DRY`. The dry run writes nothing under the root. A run is `RESTARTED`
 when `2-restart` took it over: it has part folders, `<run>-incomplete`
-and `<run>-restart<N>`, and no run folder, or the run folder that
-`2-restart` put together from them, with the record `assembled.tsv`.
-None is made, and that one is left as it is.
+and `<run>-restart<N>` or `<run>-continue<N>`, and no run folder, or
+the run folder that `2-restart` put together from them, with the record
+`assembled.tsv`. None is made, and that one is left as it is.
 
 ## Step 2: `submit.sh`
 
@@ -198,9 +198,10 @@ status  space  run  production job  reason
 | `LEGACY`        | a job line without the lab's begin block, whose code says nothing                         |
 
 - A run that `2-restart` took over has no run folder, and has the
-  status of its newest part, `<run>-restart<N>`, or `<run>-incomplete`
-  when it has no restart folder yet; the reason ends with the part's
-  name. Part folders that are not one stopped run and its restarts,
+  status of its newest part: its last continuation,
+  `<run>-continue<N>`, else its last restart, `<run>-restart<N>`, else
+  `<run>-incomplete`; the reason ends with the part's name. Part folders
+  that are not one first part, its restarts, and its continuations, each
   numbered from 1, or that sit beside a run folder without an assembly
   record, are `AMBIGUOUS`.
 - A run folder that `2-restart`'s `assemble.sh` put together holds the

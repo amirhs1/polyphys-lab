@@ -20,8 +20,8 @@
 #   NEW    the run folder is made
 #   KEPT   the run folder exists, and is this assembly
 #   DRY    in a dry run: it would be made
-#   SKIP   the run is not complete, was never restarted, or has no part
-#          folder left; the reason says which
+#   SKIP   the run is not complete, was never restarted, has no part
+#          folder left, or was continued; the reason says which
 #   ERROR  the run folder could not be made, or one exists that is not
 #          this assembly
 # Exit codes: 0 every run done, 1 a run had an error, 2 refused.
@@ -315,6 +315,11 @@ while IFS=$'\t' read -r status space run _ reason; do
         else
             printf 'SKIP\t%s\t%s\t-\t-\tnot restarted\n' "${space}" "${run}"
         fi
+        continue
+    fi
+    # The parts of a continued run are not put together here.
+    if [[ -d "${parent}/${run}-continue1" ]]; then
+        printf 'SKIP\t%s\t%s\t-\t-\tcontinued: a continuation is not put together\n' "${space}" "${run}"
         continue
     fi
 

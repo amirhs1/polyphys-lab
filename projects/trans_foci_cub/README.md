@@ -56,7 +56,7 @@ at $T = 1$ with damping time 10.
 ```text
 lammps/
   start/foci-ring-ns400nl5.data
-  wca/  minimize.lmp production.lmp restart.lmp study.conf
+  wca/  minimize.lmp production.lmp restart.lmp continue.lmp study.conf
 ```
 
 | File | Does |
@@ -64,6 +64,7 @@ lammps/
 | `minimize.lmp` | relaxes the ring alone, with harmonic bonds and displacements capped, for `relax_steps` steps (1e5 or 2e5); writes `minimized.initial.config.data` |
 | `production.lmp` | reads the chain, adds the crowders, equilibrates for 3e6 steps, then runs `n_loops` loops (20) of 5e6 steps |
 | `restart.lmp` | finishes an interrupted production run from a restart file |
+| `continue.lmp` | adds `nloop` production loops of 5e6 steps to a run that finished, from the restart file written at its end |
 | `study.conf` | the LAMMPS version and modules, the sweep (one row per state point and set of replicates), and the SLURM resources |
 | `start/foci-ring-ns400nl5.data` | the start configuration: 405 atoms (400 small and 5 large monomers), 405 bonds closing a ring, 3 atom types, 2 bond types |
 
@@ -102,3 +103,5 @@ Where the inputs differ from what ran:
   count and the last loop's length as variables (`nloop`,
   `last_loop_steps`) where the runs' restart inputs had numbers, and it
   sets a thermo output period, which some of those did not.
+- **`continue.lmp`** is written for the restart stage. It takes the
+  number of loops it adds as a variable (`nloop`).

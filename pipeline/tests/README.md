@@ -22,7 +22,7 @@ ShellCheck is needed for one static test, which is skipped without it.
 | `test_static.sh`   | every shell file parses and is ShellCheck-clean; no in-place edit, identity line, or address; the stage scripts' header |
 | `test_harness.sh`  | the harness itself: it reports a failure, and it isolates each test                           |
 | `test_simulate.sh` | the stage `1-simulate`: its sweep, its run folders, its jobs and their submission, and its completion check, on a made-up study |
-| `test_restart.sh`  | the stage `2-restart`: its restart folders and their submission, the run folder it puts together from a run's parts, and what `1-simulate` and `3-extract` do with a restarted run, on a made-up study |
+| `test_restart.sh`  | the stage `2-restart`: its restart and continuation folders and their submission, the run folder it puts together from a run's parts, and what `1-simulate` and `3-extract` do with a restarted or continued run, on a made-up study |
 | `test_extract.sh`  | the stage `3-extract`: its two steps and its submit script, on made-up run folders and tars   |
 | `test_probe.sh`    | the stage `4-probe`: its job and its submit script, on made-up `trjs/` trees and a stub driver |
 | `test_reduce.sh`   | the stage `5-reduce`: its two jobs and its submit script, on made-up `probes/` trees and a stub driver |

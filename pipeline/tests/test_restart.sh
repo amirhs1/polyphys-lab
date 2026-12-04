@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-# Tests of pipeline/2-restart: prepare.sh and submit.sh, and of what
-# 1-simulate's check.sh, generate.sh, and submit.sh do with a restarted
-# run, on a made-up study and run folders that each test builds. Python is
+# Tests of pipeline/2-restart: prepare.sh, continue.sh, and submit.sh,
+# and of what 1-simulate's check.sh, generate.sh, and submit.sh do with a
+# restarted or continued run, on a made-up study and run folders that each test builds. Python is
 # replaced by a stub that gives a space for each run name, and sbatch and
 # sacct by the harness's stubs.
 #
@@ -886,4 +886,278 @@ test_restart_submit_refusals() {
     assert_empty "${T}/out"
     assert_match "${T}/err" 'has a restart folder'
     assert_not_called sbatch
+}
+
+# --- continue.sh --------------------------------------------------------
+
+# _r_finish DIR I JOB: make the folder DIR that of a job JOB of replicate
+# I that ran to its end, with the restart file written there.
+_r_finish() {
+    _r_out "$1/slurm-$3.out" 0
+    printf 'Total wall time: 0:00:01\n' >>"$1/log.lammps"
+    echo "restart after" >"$1/restart_after.i$2"
+}
+
+# _r_continue ARG...: continue.sh on the made-up study, whose variant
+# gets a continue.lmp.
+_r_continue() {
+    [[ -f "${V}/continue.lmp" || -f "${T}/continue.lmp" ]] || cat >"${V}/continue.lmp" <<'LMP'
+variable loop_steps index 100
+read_restart ${restart_file}
+LMP
+    run_script "${P}/continue.sh" mockstudy plain --root "${R}" "$@"
+}
+
+# A finished run is renamed RUN-incomplete with its files as they were,
+# and gets a folder RUN-continue1 whose input.lmp is the variant's
+# continue.lmp under the two continuation variables and the run's header.
+test_restart_continue_makes_the_continuation_folder() {
+    _r_setup
+    _r_finish "${A}" 1 7
+    local before
+    before="$(snapshot "${A}")"
+    _r_continue --run N10nc0ens1.ring --loops 3
+    assert_status 0
+    assert_content "${T}/out" \
+        $'NEW\tspN10\tN10nc0ens1.ring\tN10nc0ens1.ring-continue1\t../N10nc0ens1.ring-incomplete/restart_after.i1\t3\t-'
+    assert_missing "${A}"
+    [[ "$(snapshot "${A}-incomplete")" == "${before}" ]] || fail "a file of the finished run changed"
+    [[ "$(cd "${A}-continue1" && find . | sort | tr '\n' ' ')" == ". ./input.lmp ./restarts " ]] ||
+        fail "the continuation folder holds: $(ls -A "${A}-continue1")"
+    # shellcheck disable=SC2016  # LAMMPS text, not shell
+    assert_content "${A}-continue1/input.lmp" '# The continuation of N10nc0ens1.ring by 3 loops, written by 2-restart.
+variable restart_file string ../N10nc0ens1.ring-incomplete/restart_after.i1
+variable nloop equal 3
+# The sweep row of N10nc0ens1.ring (mockstudy, variant plain), written by 1-simulate.
+variable n_mon equal 10
+variable mass2 equal 2
+variable n_crowd equal 0
+variable randseed equal 101
+variable i equal 1
+variable neigh_style string bin
+variable loop_steps index 100
+read_restart ${restart_file}'
+    assert_exists "${A}-continue1/../N10nc0ens1.ring-incomplete/restart_after.i1" \
+        "the restart file's path does not hold from the continuation folder"
+    [[ -z "$(find "${R}" -name '.*.part.*')" ]] || fail "a partial folder is left"
+}
+
+# Only a named run that is complete is continued: a run that --run does
+# not name has no line, a run that is not complete is listed with its
+# status, and a complete run without a restart file written at its end,
+# or with an empty one, is NOT_CONTINUABLE; none of them changes.
+test_restart_continue_leaves_the_other_runs() {
+    _r_setup
+    _r_finish "${A}" 1 7
+    : >"${A}/restart_after.i1"
+    _r_stop "${D}/N10nc0ens2.ring" 2 130
+    _r_finish "${B}" 1 9
+    local before
+    before="$(cd "${R}" && find . | sort)$(snapshot "${R}")"
+    _r_continue --run 'N10nc0*' --loops 2
+    assert_status 0
+    assert_content "${T}/out" "$(printf '%s\n' \
+        $'NOT_CONTINUABLE\tspN10\tN10nc0ens1.ring\t-\t-\t-\tno restart file restart_after.i1 in N10nc0ens1.ring' \
+        $'SKIP\tspN10\tN10nc0ens2.ring\t-\t-\t-\tFAILED: exit code 1')"
+    [[ "$(cd "${R}" && find . | sort)$(snapshot "${R}")" == "${before}" ]] ||
+        fail "a run that is not continued changed"
+    rm "${A}/restart_after.i1"
+    before="$(cd "${R}" && find . | sort)$(snapshot "${R}")"
+    _r_continue --run 'N10nc0ens1*' --loops 2
+    assert_status 0
+    assert_match "${T}/out" $'^NOT_CONTINUABLE\tspN10\tN10nc0ens1.ring\t'
+    [[ "$(cd "${R}" && find . | sort)$(snapshot "${R}")" == "${before}" ]] ||
+        fail "a run that is not continued changed"
+}
+
+# The dry run says what it would make, and writes and renames nothing.
+test_restart_continue_dry_run() {
+    _r_setup
+    _r_finish "${A}" 1 7
+    local before
+    before="$(cd "${R}" && find . | sort)$(snapshot "${R}")"
+    _r_continue --run N10nc0ens1.ring --loops 5 --dry-run
+    assert_status 0
+    assert_content "${T}/out" \
+        $'DRY\tspN10\tN10nc0ens1.ring\tN10nc0ens1.ring-continue1\t../N10nc0ens1.ring-incomplete/restart_after.i1\t5\t-'
+    [[ "$(cd "${R}" && find . | sort)$(snapshot "${R}")" == "${before}" ]] ||
+        fail "the dry run changed the root"
+}
+
+# A continuation that finished gets the next folder, from its own end;
+# and a restarted run that finished is continued from its last restart,
+# with no rename.
+test_restart_continue_reads_the_newest_part() {
+    _r_setup
+    _r_finish "${A}" 1 7
+    _r_continue --run N10nc0ens1.ring --loops 2
+    assert_status 0
+    _r_finish "${A}-continue1" 1 8
+    _r_continue --run N10nc0ens1.ring --loops 4
+    assert_status 0
+    assert_content "${T}/out" \
+        $'NEW\tspN10\tN10nc0ens1.ring\tN10nc0ens1.ring-continue2\t../N10nc0ens1.ring-continue1/restart_after.i1\t4\t-'
+    assert_match "${A}-continue2/input.lmp" '^variable nloop equal 4$'
+    _r_stop "${B}" 1 130
+    _r_prepare --run 'N10nc50*'
+    assert_status 0
+    _r_finish "${B}-restart1" 1 10
+    _r_continue --run 'N10nc50*' --loops 1
+    assert_status 0
+    assert_content "${T}/out" \
+        $'NEW\tspN10\tN10nc50ens1.ring\tN10nc50ens1.ring-continue1\t../N10nc50ens1.ring-restart1/restart_after.i1\t1\t-'
+    assert_exists "${B}-incomplete/input.lmp"
+    assert_missing "${B}"
+}
+
+# A finished run whose input gives another loop length than continue.lmp,
+# or none, is an error for that run, and is not renamed.
+test_restart_continue_needs_the_loop_length() {
+    _r_setup
+    _r_finish "${A}" 1 7
+    _r_finish "${B}" 1 9
+    grep -v loop_steps "${A}/input.lmp" >"${T}/input" && cat "${T}/input" >"${A}/input.lmp"
+    _r_continue --run '*ens1.ring' --loops 2
+    assert_status 1
+    assert_match "${T}/out" $'^ERROR\tspN10\tN10nc0ens1.ring\t-\t-\t-\tN10nc0ens1.ring/input.lmp gives no whole number for loop_steps$'
+    assert_match "${T}/out" $'^NEW\tspN10\tN10nc50ens1.ring\tN10nc50ens1.ring-continue1\t'
+    assert_exists "${A}"
+    assert_missing "${A}-continue1"
+    sed 's/loop_steps index 100/loop_steps index 50/' "${V}/continue.lmp" >"${T}/input" &&
+        cat "${T}/input" >"${V}/continue.lmp"
+    _r_finish "${D}/N10nc0ens2.ring" 2 11
+    _r_continue --run N10nc0ens2.ring --loops 2
+    assert_status 1 "a continue.lmp with another loop length"
+    assert_match "${T}/err" 'loop_steps is 100 in N10nc0ens2.ring/input.lmp and 50 in continue.lmp'
+    assert_exists "${D}/N10nc0ens2.ring"
+}
+
+# Refused before any write: no --run, a --loops that is no whole number
+# of 1 or more, a variant without a continue.lmp, a root without
+# simsAll/, and a pattern that matches no run.
+test_restart_continue_refusals() {
+    _r_setup
+    _r_finish "${A}" 1 7
+    local before
+    before="$(cd "${R}" && find . | sort)"
+    _r_continue --loops 2
+    assert_status 2 "no --run"
+    assert_match "${T}/err" 'name the runs to continue'
+    _r_continue --run N10nc0ens1.ring
+    assert_status 2 "no --loops"
+    _r_continue --run N10nc0ens1.ring --loops 0
+    assert_status 2 "no loop"
+    _r_continue --run N10nc0ens1.ring --loops 2.5
+    assert_status 2 "a part of a loop"
+    run_script "${P}/continue.sh" mockstudy plain --root "${T}" --run N10nc0ens1.ring --loops 2
+    assert_status 2 "a root without simsAll/"
+    _r_continue --run 'nothing*' --loops 2
+    assert_status 2 "no run matches"
+    mv "${V}/continue.lmp" "${T}/continue.lmp"
+    _r_continue --run N10nc0ens1.ring --loops 2
+    assert_status 2 "no continue.lmp"
+    assert_match "${T}/err" 'has no continue.lmp'
+    [[ "$(cd "${R}" && find . | sort)" == "${before}" ]] || fail "a refusal changed the root"
+}
+
+# --- A continued run in the other scripts -------------------------------
+
+# check.sh gives a continued run the status of its newest continuation,
+# and names it in the reason; continuation folders that are not numbered
+# from 1 are AMBIGUOUS.
+test_restart_check_reads_a_continuation() {
+    _r_setup
+    _r_finish "${A}" 1 7
+    _r_continue --run N10nc0ens1.ring --loops 2
+    _r_check N10nc0ens1.ring
+    [[ "${LINE}" == $'NOT_SUBMITTED\tspN10\tN10nc0ens1.ring\t-\tno record of a submission (in N10nc0ens1.ring-continue1)' ]] ||
+        fail "a continuation folder without a job: ${LINE}"
+    _r_finish "${A}-continue1" 1 8
+    _r_check N10nc0ens1.ring
+    [[ "${LINE}" == $'COMPLETE\tspN10\tN10nc0ens1.ring\t8\t(in N10nc0ens1.ring-continue1)' ]] ||
+        fail "a continuation that completed: ${LINE}"
+    mv "${A}-continue1" "${A}-continue2"
+    _r_check N10nc0ens1.ring
+    [[ "${LINE}" == $'AMBIGUOUS\t-\tN10nc0ens1.ring\t-\tthe continuation folders are not numbered 1 to 2' ]] ||
+        fail "a gap in the numbers: ${LINE}"
+}
+
+# prepare.sh makes no restart folder for a continuation that stopped.
+test_restart_prepare_leaves_a_stopped_continuation() {
+    _r_setup
+    _r_stop "${A}" 1 130 230
+    _r_finish "${A}" 1 6
+    _r_continue --run N10nc0ens1.ring --loops 2
+    assert_status 0
+    _r_stop "${A}-continue1" 1 530
+    local before
+    before="$(cd "${R}" && find . | sort)$(snapshot "${R}")"
+    _r_prepare --run N10nc0ens1.ring
+    assert_status 0
+    assert_content "${T}/out" \
+        $'NOT_RESTARTABLE\tspN10\tN10nc0ens1.ring\t-\t-\t-\tits newest part is a continuation, which this stage does not restart'
+    [[ "$(cd "${R}" && find . | sort)$(snapshot "${R}")" == "${before}" ]] ||
+        fail "prepare.sh changed a continued run"
+}
+
+# A continuation folder is one production job in it, with the cores and
+# memory of the run's size class, and gets a record of the job. The time:
+# 3 loops of 100 steps at a mean of 0.02 steps per second (0.01 and 0.03;
+# the first line is not counted) are 15000 s, times 1.30, 19500 s, or
+# 325 minutes; the speed is that of the job that finished.
+test_restart_submit_a_continuation() {
+    _r_setup
+    _r_log "${B}" 5 0.01 0.03
+    _r_finish "${B}" 1 9
+    _r_continue --run 'N10nc50*' --loops 3
+    assert_status 0
+    stub sbatch 'echo 4242'
+    LAB_DRY_RUN=1 _r_submit
+    assert_status 0
+    assert_content "${T}/out" $'DRY\tN10nc50ens1.ring\tN10nc50ens1.ring-continue1\t<job id>\t4\t2G\t0-05:25\testimate'
+    assert_not_called sbatch
+    _r_submit
+    assert_status 0
+    [[ "$(stub_calls sbatch | cut -f2)" == "sbatch --parsable --chdir=${B}-continue1 --job-name=N10nc50ens1.ring-continue1 --output=${B}-continue1/slurm-%j.out --nodes=1 --ntasks=4 --mem-per-cpu=2G --time=0-05:25 ${S}/production.sh mockstudy plain" ]] ||
+        fail "the sbatch call: $(stub_calls sbatch)"
+    assert_match "${B}-continue1/jobs.tsv" $'^production\t4242\t'
+    : >"${STUB_LOG}"
+    _r_submit
+    assert_status 0
+    assert_content "${T}/out" $'SKIP\tN10nc50ens1.ring\tN10nc50ens1.ring-continue1\t-\t-\t-\t-\t-'
+    assert_not_called sbatch
+    rm "${B}-continue1/jobs.tsv" "${B}-incomplete/restart_after.i1"
+    _r_submit
+    assert_status 1
+    assert_match "${T}/err" 'N10nc50ens1.ring-continue1: no restart file'
+    assert_not_called sbatch
+}
+
+# --- Assembly and continuation ------------------------------------------
+
+# assemble.sh puts no continued run together, and continue.sh continues
+# no run that assemble.sh put together; neither changes the root.
+test_restart_assemble_and_continue_leave_each_other() {
+    _r_restarted
+    _r_finish "${A}-restart1" 1 8
+    _r_continue --run "${H}.ring" --loops 1
+    assert_status 0
+    _r_finish "${A}-continue1" 1 9
+    local before
+    before="$(_r_tree)"
+    _r_assemble --run "${H}.ring"
+    assert_status 0
+    assert_match "${T}/out" \
+        $'^SKIP\tspN10\t'"${H}"$'\\.ring\t-\t-\tcontinued: a continuation is not put together$'
+    [[ "$(_r_tree)" == "${before}" ]] || fail "assemble.sh changed a continued run"
+    rm -r "${A}-continue1"
+    _r_assemble --run "${H}.ring"
+    assert_status 0
+    assert_exists "${A}/assembled.tsv"
+    before="$(_r_tree)"
+    _r_continue --run "${H}.ring" --loops 1
+    assert_status 0
+    assert_content "${T}/out" \
+        $'NOT_CONTINUABLE\tspN10\t'"${H}"$'.ring\t-\t-\t-\tassembled from its parts by assemble.sh, which this script does not continue'
+    [[ "$(_r_tree)" == "${before}" ]] || fail "continue.sh changed an assembled run"
 }

@@ -48,8 +48,9 @@ and the study's `runs/manifest.csv` says which run belongs to which.
   `analysis`, the group and the stage, and nothing else. A round, a
   replicate batch, a status, or a cluster goes in a record beside the
   data, never in a folder's name. The parts of a restarted run in
-  `simsAll` are the one exception: `<run>-incomplete`, the run that
-  stopped, and `<run>-restart<N>`, its restarts.
+  `simsAll` are the one exception: `<run>-incomplete`, the run's first
+  part, `<run>-restart<N>`, its restarts, and `<run>-continue<N>`, its
+  continuations.
 - A restart or a continuation is the next segment of the same whole, not
   a new run: its dumps continue the whole's `j` numbering.
 
@@ -59,11 +60,12 @@ and the study's `runs/manifest.csv` says which run belongs to which.
   output, restart files, data files, and dumps, the segmented ones
   gzipped. In an archived study the run folder is one tar, `<run>.tar` or
   `<run>.tar.gz`, in the same `<space>-simsAll/`. A run that `2-restart`
-  restarted has, in place of its run folder, the part folders
-  `<run>-incomplete` and `<run>-restart<N>`. Once its last restart ran
-  to the end, `2-restart` puts them together into `<run>/`, beside
-  them: hard links to the parts' segmented dumps, under the whole's `j`
-  numbers, to the data file, and to each part's log, as
+  restarted or continued has, in place of its run folder, the part
+  folders `<run>-incomplete`, `<run>-restart<N>`, and
+  `<run>-continue<N>`. Once the last restart of a run that has no
+  continuation ran to the end, `2-restart` puts them together into
+  `<run>/`, beside them: hard links to the parts' segmented dumps, under
+  the whole's `j` numbers, to the data file, and to each part's log, as
   `<run>.incomplete.log` and `<run>.restart<N>.log`; the merged dump of
   each other group; and the record `assembled.tsv`. An older archive
   also holds a restarted or continued run's parts as more tars beside

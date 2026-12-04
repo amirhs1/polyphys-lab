@@ -13,7 +13,8 @@
 # -), reason. The statuses:
 #   NEW              the restart folder is made
 #   DRY              in a dry run: it would be made
-#   NOT_RESTARTABLE  the run failed, and no restart file can be used
+#   NOT_RESTARTABLE  the run failed, and no restart file can be used, or
+#                    the part that failed is a continuation
 #   SKIP             the run did not fail; the reason gives its status
 #   ERROR            the folder could not be made
 # Exit codes: 0 every run done, 1 a run had an error, 2 refused.
@@ -103,6 +104,14 @@ while IFS=$'\t' read -r status space run _ reason; do
     fi
     parent="${ROOT}/simsAll/${space}-simsAll"
     i="${replicate[${run}]}"
+
+    # A continuation that stopped is not restarted here: its loops are
+    # not those of the stopped run's timeline.
+    if [[ -d "${parent}/${run}-continue1" ]]; then
+        printf 'NOT_RESTARTABLE\t%s\t%s\t-\t-\t-\t%s\n' "${space}" "${run}" \
+            "its newest part is a continuation, which this stage does not restart"
+        continue
+    fi
 
     # The run's parts, oldest first: the stopped run, then its restarts.
     first="${run}"
