@@ -3,6 +3,9 @@
 Restarts the runs of a variant that stopped before their end. For each one
 it makes a restart folder beside the stopped run, from the variant's
 `restart.lmp` and the run's latest usable restart file, and submits it.
+It also continues a run that finished: for each run it is given, it
+makes a continuation folder that adds production loops, from the
+variant's `continue.lmp` and the restart file written at the run's end.
 It works in `simsAll/<space>-simsAll/`, the folders that
 `pipeline/README.md`, "Where a study's data sits", describes.
 
@@ -13,28 +16,37 @@ than the runs' own and a copy of one variant's inputs with shortened run
 lengths, one run was stopped by hand after its third production loop
 began, and the restart folder that `prepare.sh` made for it ran from the
 start of that loop to the run's last step.
+With the run lengths shortened on the command line, one run without
+crowders ran to its end, at step 24000, and the continuation folder that `continue.sh` made for it ran
+two more loops, from step 24000 to step 44000.
 
 ## Files
 
-| File         | Does                                                          |
-| ------------ | ------------------------------------------------------------- |
-| `prepare.sh` | on a login node: makes the restart folder of each stopped run |
-| `submit.sh`  | on a login node: submits each restart folder's job            |
+| File          | Does                                                                   |
+| ------------- | ---------------------------------------------------------------------- |
+| `prepare.sh`  | on a login node: makes the restart folder of each stopped run          |
+| `continue.sh` | on a login node: makes the continuation folder of each named run that finished |
+| `submit.sh`   | on a login node: submits the job of each restart or continuation folder |
 
-The job is `1-simulate`'s `production.sh`: a restart folder holds its
-input as `input.lmp`, as a run folder does. The stage also calls
+The job is `1-simulate`'s `production.sh`: a restart or continuation
+folder holds its input as `input.lmp`, as a run folder does. The stage also calls
 `1-simulate`'s `check.sh`, `sweep.sh`, `header.sh`, and `resources.sh`.
 
 ## The folders
 
 ```text
 simsAll/<space>-simsAll/
-├── <run>-incomplete/   the stopped run: the run folder, renamed, with every file as it was
+├── <run>-incomplete/   the run's first part: the run folder, renamed, with every file as it was
 ├── <run>-restart1/     the first restart
-└── <run>-restart2/     a second one, when the first stopped too
+├── <run>-restart2/     a second one, when the first stopped too
+└── <run>-continue1/    a continuation, once the part before it finished
 ```
 
-- A run that is restarted has no folder `<run>/`: `3-extract` reads no
+- The first part is `<run>-incomplete` whether the run stopped or
+  finished: it is not the whole run while a part follows it.
+- A run's restarts come before its continuations: a continuation that
+  stopped is not restarted by this stage.
+- A run that is restarted or continued has no folder `<run>/`: `3-extract` reads no
   part folder, so a run whose parts are not put together yet is absent
   from `trjs/`, not half there.
 - Putting the parts together into `<run>/` is not this stage's: no
@@ -61,6 +73,20 @@ bash "${LAB_DIR}/pipeline/1-simulate/check.sh" STUDY VARIANT --root ROOT --sacct
   `prepare.sh` refuses.
 - A restart that stops too is restarted the same way: run the two
   scripts again.
+
+To continue runs that finished, `continue.sh` takes the place of
+`prepare.sh`:
+
+```bash
+bash "${LAB_DIR}/pipeline/2-restart/continue.sh" STUDY VARIANT --root ROOT --run GLOB --loops N --dry-run
+bash "${LAB_DIR}/pipeline/2-restart/continue.sh" STUDY VARIANT --root ROOT --run GLOB --loops N
+```
+
+- `--run GLOB`, repeatable, and `--loops N` are required: no run is
+  continued unless it is named, and by a stated number of loops.
+- The variant needs a `continue.lmp` beside its `production.lmp`;
+  without one, `continue.sh` refuses.
+- `submit.sh` and `check.sh` are then run as for a restart.
 
 Each script prints one tab-separated line per run on stdout, and its
 messages on stderr. It exits 0 when every run is done, 1 when one had an
@@ -129,25 +155,72 @@ status  space  run  restart folder  restart file  loops left  reason
 `status` is `NEW`, `NOT_RESTARTABLE`, `SKIP`, `ERROR`, or, in the dry
 run, `DRY`. The dry run writes and renames nothing under the root.
 
+## Continuing a finished run: `continue.sh`
+
+**Which runs.** It asks `1-simulate`'s `check.sh` about the runs that
+`--run` names, and takes those whose status is `COMPLETE`. Every other
+one is listed as `SKIP` with its status and reason, and left alone.
+
+**The restart file** is `restart_after.i<i>` of replicate `i`, which the
+input writes after its last loop, in the run's newest part: the run
+folder, or, of a run with part folders, its last continuation, else its
+last restart. A complete run whose newest part has no such file, or an
+empty one, is `NOT_CONTINUABLE`, and nothing is made or renamed.
+
+**The loops.** The continuation runs `--loops` loops of `loop_steps`
+steps, the length that `continue.lmp` sets. The `input.lmp` of the run's
+first part must give the same `loop_steps`; one that gives another, or
+none, is an error for its run.
+
+**The continuation folder** `<run>-continue<N>` holds an empty
+`restarts/` and `input.lmp`: the variant's `continue.lmp`, whole, under
+these lines.
+
+| Line                                  | Is                                                        |
+| ------------------------------------- | --------------------------------------------------------- |
+| `variable restart_file string <path>` | the restart file, by its path from the continuation folder |
+| `variable nloop equal <n>`            | the production loops to add, `--loops`                    |
+| the run's header                      | what `1-simulate`'s `header.sh` writes for `continue.lmp` |
+
+The restart file is not copied: the path points into the part that wrote
+it, `../<run>-incomplete/` or `../<run>-restart<k>/` or
+`../<run>-continue<k>/`.
+
+**What it changes.** Before the first continuation folder of a run that
+has a run folder is put in place, the folder `<run>` is renamed
+`<run>-incomplete`; no file in it is changed. The continuation folder is
+written under a temporary name, `.<run>-continue<N>.part.<pid>`, and
+renamed once whole. Nothing is overwritten.
+
+```text
+status  space  run  continuation folder  restart file  loops added  reason
+```
+
+`status` is `NEW`, `NOT_CONTINUABLE`, `SKIP`, `ERROR`, or, in the dry
+run, `DRY`. The dry run writes and renames nothing under the root.
+
 ## Step 2: `submit.sh`
 
 For each run with a folder `<run>-incomplete`, it submits the newest
-restart folder, when that folder has no job yet: `production.sh`, on one
-node, with the folder as the job's working folder, the name
-`<run>-restart<N>`, and the output `slurm-<jobid>.out`.
+part folder, the last continuation or else the last restart, when that
+folder has no job yet: `production.sh`, on one node, with the folder as
+the job's working folder, the folder's name as the job's, and the output
+`slurm-<jobid>.out`.
 
 **Cores and memory** are those of the run's size class
 (`1-simulate`'s `resources.sh`).
 
-**The time** is estimated from the job that stopped, the one whose
-restart file the folder reads:
+**The time** is estimated from the job whose restart file the folder
+reads, the one that stopped or, for a continuation, the one that
+finished:
 
 1. the speed is the mean of the timesteps per second on the
    `Performance` lines of that job's `log.lammps`, without the first
    line;
-2. the steps left are (`nloop` − 1) × `loop_steps` + `last_loop_steps`,
-   from the restart folder's `input.lmp`;
-3. the time is the steps left over the speed, times a margin, 1.30
+2. the steps to run are (`nloop` − 1) × `loop_steps` + `last_loop_steps`
+   for a restart and `nloop` × `loop_steps` for a continuation, from
+   the folder's `input.lmp`;
+3. the time is the steps to run over the speed, times a margin, 1.30
    unless `--margin FACTOR` gives another, in whole minutes, a part of a
    minute counted as one.
 
@@ -156,40 +229,45 @@ and when the log has fewer than two `Performance` lines, the time is the
 size class's. The last column of the report says which: `estimate` or
 `size class`.
 
-**Once per restart.** After a submission the restart folder holds
-`jobs.tsv`, as a run folder does. A folder with a `jobs.tsv` or a
-`slurm-*.out` is listed as `SKIP`. A run that was never restarted has no
-line.
+**Once per part.** After a submission the part folder holds `jobs.tsv`,
+as a run folder does. A folder with a `jobs.tsv` or a `slurm-*.out` is
+listed as `SKIP`. A run without part folders has no line.
 
 No account and no address is passed (`lab_sbatch` refuses both). With
 `LAB_DRY_RUN=1` the `sbatch` commands go to stderr, and nothing is
 submitted or written.
 
 ```text
-status  run  restart folder  job  cores  memory per core  time  time from
+status  run  part folder  job  cores  memory per core  time  time from
 ```
 
 `status` is `SUBMITTED`, `SKIP`, `ERROR`, or `DRY`. When a run's
 submission fails, the other runs are still submitted.
 
-## Checking a restart
+## Checking a restart or a continuation
 
-`1-simulate`'s `check.sh` gives a restarted run the status of its newest
-part, by the same rule as a run folder, and names the part in the
-reason. So a restart that ran to its end makes its run `COMPLETE`, and
-one that stopped makes it `FAILED`, for `prepare.sh` to take again.
+`1-simulate`'s `check.sh` gives a restarted or continued run the status
+of its newest part, by the same rule as a run folder, and names the part
+in the reason. So a restart that ran to its end makes its run
+`COMPLETE`, and one that stopped makes it `FAILED`, for `prepare.sh` to
+take again. A continuation that ran to its end makes its run `COMPLETE`,
+for `continue.sh` to take again when it is named. One that stopped makes
+it `FAILED`, and `prepare.sh` lists it as `NOT_RESTARTABLE`: its loops
+are not those of the stopped run's timeline.
 
 ## What it never does
 
-- It changes no file of a stopped run, copies no restart file or dump,
-  and deletes nothing but its own temporary folder of a restart it could
-  not finish making.
+- It changes no file of a stopped or finished run, copies no restart
+  file or dump, and deletes nothing but its own temporary folder of a
+  part it could not finish making.
+- It continues no run that is not named, and none that `check.sh` does
+  not give as complete.
 - It restarts no run whose job SLURM does not report as ended, and
   cancels nothing.
 - It writes no log, and changes none: each part keeps its own
   `log.lammps`.
-- It changes no input: a restart's `input.lmp` is the variant's
-  `restart.lmp`, whole, under its header.
+- It changes no input: a part's `input.lmp` is the variant's
+  `restart.lmp` or `continue.lmp`, whole, under its header.
 
 ## Tests
 
@@ -198,9 +276,14 @@ one that stopped makes it `FAILED`, for `prepare.sh` to take again.
 - `prepare.sh`: the restart folder, byte for byte, and the rename; the
   choice of the restart file; the runs it leaves; the accounting; the
   dry run; a second and a third restart; the timeline it needs; the
-  refusals;
+  refusals; that it leaves a continuation that stopped;
+- `continue.sh`: the continuation folder, byte for byte, and the rename;
+  the runs it leaves; the dry run; a second continuation, and one of a
+  restarted run; the loop length it needs; the refusals;
 - `1-simulate` on a restarted run: `check.sh` on the newest part, and on
-  part folders it cannot read; `generate.sh` and `submit.sh`;
+  part folders it cannot read; `generate.sh` and `submit.sh`; `check.sh`
+  on a continued run;
 - `submit.sh`: the job, its resources, and the record; the estimate, its
   margin, and its cap; the forms of a time limit; the stopped job it
-  reads; a failed `sbatch`; the refusals.
+  reads; a failed `sbatch`; the refusals; a continuation's job, its
+  time, and its record.

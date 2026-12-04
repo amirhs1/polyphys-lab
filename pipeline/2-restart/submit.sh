@@ -1,17 +1,18 @@
 #!/bin/bash
-# Submits the restart folders that prepare.sh made and that have no job
-# yet: 1-simulate's production.sh, from the folder, with the cores and
-# memory of the run's size class and a time estimated from the speed of
-# the job that stopped. pipeline/2-restart/README.md is the runbook.
+# Submits the restart folders that prepare.sh made, and the continuation
+# folders that continue.sh made, that have no job yet: 1-simulate's
+# production.sh, from the folder, with the cores and memory of the run's
+# size class and a time estimated from the speed of the job whose restart
+# file the folder reads. pipeline/2-restart/README.md is the runbook.
 #
 #   submit.sh STUDY VARIANT --root DIR [--run GLOB]... [--margin FACTOR]
 #
-# The time is the steps left, over the mean speed in the stopped job's
+# The time is the steps to run, over the mean speed in that job's
 # log.lammps, times FACTOR (1.30 unless given), and never above the size
 # class's time; without a speed it is the size class's time. With
 # LAB_DRY_RUN=1 the sbatch commands are printed, and nothing is submitted
-# or written. stdout, tab-separated, one line per restarted run: status
-# (SUBMITTED, SKIP, ERROR, or DRY), run, the restart folder, the job,
+# or written. stdout, tab-separated, one line per run with part folders:
+# status (SUBMITTED, SKIP, ERROR, or DRY), run, the part folder, the job,
 # cores, memory per core, time, and where the time is from (estimate or
 # size class). Exit codes: 0 every run submitted or skipped, 1 a run
 # failed, 2 refused.
@@ -133,7 +134,8 @@ for line in "${lines[@]:1}"; do
     fi
     matched=1
 
-    # Only a run that prepare.sh took over has a folder RUN-incomplete.
+    # Only a run that prepare.sh or continue.sh took over has a folder
+    # RUN-incomplete.
     parents=()
     for dir in "${ROOT}"/simsAll/*-simsAll/"${run}-incomplete"; do
         [[ -d "${dir}" ]] && parents+=("${dir%/*}")
@@ -147,11 +149,18 @@ for line in "${lines[@]:1}"; do
         continue
     fi
     parent="${parents[0]}"
-    n=0
+    # The newest part: the last continuation, else the last restart.
+    n=0 kind=restart
     while [[ -d "${parent}/${run}-restart$((n + 1))" ]]; do
         n=$((n + 1))
     done
-    folder="${run}-restart${n}"
+    if [[ -d "${parent}/${run}-continue1" ]]; then
+        n=1 kind=continue
+        while [[ -d "${parent}/${run}-continue$((n + 1))" ]]; do
+            n=$((n + 1))
+        done
+    fi
+    folder="${run}-${kind}${n}"
     dir="${parent}/${folder}"
     if ((n == 0)) || [[ ! -f "${dir}/input.lmp" ]]; then
         lab__error "${run}: no restart folder with an input.lmp beside ${run}-incomplete; prepare.sh makes it"
@@ -160,7 +169,7 @@ for line in "${lines[@]:1}"; do
         continue
     fi
 
-    # A restart that was submitted is never submitted again here.
+    # A part that was submitted is never submitted again here.
     outputs=()
     for path in "${dir}"/jobs.tsv "${dir}"/slurm-*.out; do
         [[ -e "${path}" ]] && outputs+=("${path##*/}")
@@ -182,16 +191,25 @@ for line in "${lines[@]:1}"; do
     fi
     IFS=$'\t' read -r -a class <<<"${class_line}"
 
-    # The time: the steps left over the speed of the job that stopped,
-    # the one whose restart file this folder reads.
+    # The time: the steps to run over the speed of the job whose restart
+    # file this folder reads. A restart's last loop has its own length; a
+    # continuation's loops all have loop_steps steps.
     restart_file="$(input_value "${dir}/input.lmp" restart_file)"
     nloop="$(input_value "${dir}/input.lmp" nloop)"
-    last="$(input_value "${dir}/input.lmp" last_loop_steps)"
     loop_steps="$(input_value "${dir}/input.lmp" loop_steps)"
-    if [[ ! "${restart_file}" =~ ^\.\./[A-Za-z0-9.-]+/restarts/[A-Za-z0-9.]+$ ||
+    if [[ "${kind}" == restart ]]; then
+        last="$(input_value "${dir}/input.lmp" last_loop_steps)"
+        file_pattern='^\.\./[A-Za-z0-9.-]+/restarts/[A-Za-z0-9.]+$'
+        needs="restart_file, nloop, last_loop_steps, and loop_steps"
+    else
+        last="${loop_steps}"
+        file_pattern='^\.\./[A-Za-z0-9.-]+/restart_after\.i[0-9]+$'
+        needs="restart_file, nloop, and loop_steps"
+    fi
+    if [[ ! "${restart_file}" =~ ${file_pattern} ||
         ! "${nloop}" =~ ^[1-9][0-9]*$ || ! "${last}" =~ ^[1-9][0-9]*$ ||
         ! "${loop_steps}" =~ ^[1-9][0-9]*$ ]]; then
-        lab__error "${folder}: input.lmp does not give restart_file, nloop, last_loop_steps, and loop_steps"
+        lab__error "${folder}: input.lmp does not give ${needs}"
         printf 'ERROR\t%s\t%s\t-\t-\t-\t-\t-\n' "${run}" "${folder}"
         failed=1
         continue
@@ -224,7 +242,7 @@ for line in "${lines[@]:1}"; do
         --mem-per-cpu="${class[1]}" --time="${time}" \
         "${simulate}/production.sh" "${study}" "${variant}"; then
         job="${JOB}"
-        # The record of the submission, beside the restart's files.
+        # The record of the submission, beside the part's files.
         [[ "${LAB_DRY_RUN:-}" == 1 ]] ||
             printf 'production\t%s\t%s\n' "${job}" "$(lab__now)" >>"${dir}/jobs.tsv"
     else
@@ -234,5 +252,5 @@ for line in "${lines[@]:1}"; do
         "${class[0]}" "${class[1]}" "${time}" "${basis}"
 done
 ((matched)) || lab_die -c 2 "no run of ${study}/${variant} matches --run"
-((found)) || lab_log "no run of ${study}/${variant} has a restart folder"
+((found)) || lab_log "no run of ${study}/${variant} has a restart folder or a continuation folder"
 exit "${failed}"

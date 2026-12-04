@@ -18,8 +18,8 @@
 #                  ended without one
 #   NOT_SUBMITTED  no run folder, or no record of a submission in it
 #   AMBIGUOUS      more than one run folder, or more than one slurm-*.out,
-#                  or part folders that are not one stopped run and its
-#                  restarts
+#                  or part folders that are not one first part, its
+#                  restarts, and its continuations
 #   LEGACY         a job line without the lab's begin block, whose code
 #                  says nothing
 # With --sacct, a job with no job line or a failed one is looked up in
@@ -117,12 +117,13 @@ classify() {
 
 # locate RUN: sets FOLDER to the folder that says the run's status: its
 # run folder, or the newest part of a run that 2-restart took over
-# (RUN-incomplete, then RUN-restart1, RUN-restart2, ...). Where the
-# folders of the run cannot be read as one of the two, FOLDER is empty,
-# and STATUS and REASON are set.
+# (RUN-incomplete, then RUN-restart1, RUN-restart2, ..., then
+# RUN-continue1, RUN-continue2, ...). Where the folders of the run cannot
+# be read as one of the two, FOLDER is empty, and STATUS and REASON are
+# set.
 locate() {
-    local run="$1" dir part n max=0 whole=() stopped=() other=() parents=()
-    local -A restart=()
+    local run="$1" dir part n max=0 cmax=0 whole=() stopped=() other=() parents=()
+    local -A restart=() continuation=()
     FOLDER=""
     for dir in "${ROOT}"/simsAll/*-simsAll/"${run}" "${ROOT}"/simsAll/*-simsAll/"${run}"-*; do
         [[ -d "${dir}" ]] || continue
@@ -136,6 +137,10 @@ locate() {
             n="${BASH_REMATCH[1]}"
             restart["${n}"]="${dir}"
             ((n <= max)) || max="${n}"
+        elif [[ "${part}" =~ ^-continue([1-9][0-9]*)$ && -z "${continuation[${BASH_REMATCH[1]}]+x}" ]]; then
+            n="${BASH_REMATCH[1]}"
+            continuation["${n}"]="${dir}"
+            ((n <= cmax)) || cmax="${n}"
         else
             other+=("${dir##*/}")
         fi
@@ -148,7 +153,7 @@ locate() {
         REASON="not the name of a part, or a part found twice: ${other[*]}"
     elif ((${#whole[@]} > 1)); then
         REASON="${#whole[@]} run folders"
-    elif ((${#stopped[@]} + ${#restart[@]} == 0)); then
+    elif ((${#stopped[@]} + ${#restart[@]} + ${#continuation[@]} == 0)); then
         FOLDER="${whole[0]}"
     elif ((${#whole[@]})); then
         REASON="a run folder beside its part folders"
@@ -156,8 +161,12 @@ locate() {
         REASON="${#stopped[@]} folders ${run}-incomplete"
     elif ((${#restart[@]} != max)); then
         REASON="the restart folders are not numbered 1 to ${max}"
+    elif ((${#continuation[@]} != cmax)); then
+        REASON="the continuation folders are not numbered 1 to ${cmax}"
     elif [[ -n "$(printf '%s\n' "${parents[@]}" | sort -u | tail -n +2)" ]]; then
         REASON="the part folders are in more than one space"
+    elif ((cmax)); then
+        FOLDER="${continuation[${cmax}]}"
     elif ((max)); then
         FOLDER="${restart[${max}]}"
     else
