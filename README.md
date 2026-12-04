@@ -38,7 +38,7 @@ polyphys-lab/
   pipeline/             general stages; no study name appears in here
     lib/                shared shell functions
     1-simulate/         generate a sweep, submit it, check completion
-    2-restart/          find incomplete runs and restart them
+    2-restart/          restart incomplete runs, and put a run's parts together
     3-extract/          extract logs and trajectories, merge a restart's segments
     4-probe/            one job: per-frame observables for a study
     5-reduce/           two jobs: from probes to the allInOne tables

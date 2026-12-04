@@ -16,7 +16,8 @@
 #   NEW              the continuation folder is made
 #   DRY              in a dry run: it would be made
 #   NOT_CONTINUABLE  the run finished, and its newest part holds no
-#                    restart file written at its end
+#                    restart file written at its end, or its run folder
+#                    is one that assemble.sh put together
 #   SKIP             the run is not complete; the reason gives its status
 #   ERROR            the folder could not be made
 # Exit codes: 0 every run done, 1 a run had an error, 2 refused.
@@ -110,6 +111,14 @@ while IFS=$'\t' read -r status space run _ reason; do
     fi
     parent="${ROOT}/simsAll/${space}-simsAll"
     i="${replicate[${run}]}"
+
+    # A run folder that assemble.sh put together from parts is not
+    # continued.
+    if [[ -f "${parent}/${run}/assembled.tsv" ]]; then
+        printf 'NOT_CONTINUABLE\t%s\t%s\t-\t-\t-\t%s\n' "${space}" "${run}" \
+            "assembled from its parts by assemble.sh, which this script does not continue"
+        continue
+    fi
 
     # The run's first part, whose input gives its loop length, and its
     # newest part, the one that finished: the run folder itself, or, of a

@@ -55,11 +55,18 @@ runs done and redoes the ones that failed.
 **What is a run.** Each folder or tar in `simsAll/<space>-simsAll/` whose
 name, without `.tar` or `.tar.gz`, holds no `_` and no `-`: a run folder,
 `<run>/`, or a run tar, `<run>.tar` or `<run>.tar.gz`. A part of a
-restarted or continued run (`<run>_incomplete`, `<run>_res`,
-`<run>_restart2nd`, `<run>_continue`, and the like) is never read: its
-files are in the run's own folder or tar already. Each one is listed as
-`SKIP`. A file that is no folder or tar is not read. A run with both a
-folder and a tar is refused.
+restarted or continued run is never read, and is listed as `SKIP`:
+
+- a part folder that `2-restart` made, `<run>-incomplete` or
+  `<run>-restart<N>`. Its files are not in the run's own folder until
+  `2-restart`'s `assemble.sh` has made `<run>/` from the parts; before
+  that, the run has no line and nothing in `trjs/`;
+- a part of an older archive, `<run>_incomplete`, `<run>_res`,
+  `<run>_restart2nd`, `<run>_continue`, and the like, whose files are in
+  the run's own folder or tar already.
+
+A file that is no folder or tar is not read. A run with both a folder
+and a tar is refused.
 
 **What it takes from a run,** by file name, wherever it sits in the run
 except under `restarts/`:
@@ -112,8 +119,10 @@ of a run). A run's error is on stderr.
 ## Step 2: `merge.sh`
 
 Step 2 is for a run that stopped and was restarted, when its dumps reach
-`trjs/` in two parts. An archived run needs none: its run folder already
-holds the merged dumps. The merge list says what to merge; each row, in
+`trjs/` in two parts. An archived run needs none, and neither does a run
+that `2-restart`'s `assemble.sh` put together: its run folder already
+holds the merged dumps, merged by the same rule
+(`lab_merge_dumps`, `pipeline/lib/README.md`). The merge list says what to merge; each row, in
 `trjs/<space>-trjs/<run>/`:
 
 ```text

@@ -6,6 +6,11 @@
 # file the folder reads. pipeline/2-restart/README.md is the runbook.
 #
 #   submit.sh STUDY VARIANT --root DIR [--run GLOB]... [--margin FACTOR]
+#   submit.sh STUDY VARIANT --root DIR [--run GLOB]... --assemble
+#
+# With --assemble it submits one job instead, assemble.sh, which puts the
+# parts of the restarted runs that ran to their end together, and prints
+# the job's id.
 #
 # The time is the steps to run, over the mean speed in that job's
 # log.lammps, times FACTOR (1.30 unless given), and never above the size
@@ -24,7 +29,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 simulate="$(cd "${here}/../1-simulate" && pwd -P)"
 
 usage() {
-    lab_die -c 2 "usage: submit.sh STUDY VARIANT --root DIR [--run GLOB]... [--margin FACTOR]"
+    lab_die -c 2 "usage: submit.sh STUDY VARIANT --root DIR [--run GLOB]..." \
+        "[--margin FACTOR | --assemble]"
 }
 
 # input_value FILE NAME: what FILE's first definition of the variable
@@ -87,7 +93,7 @@ submit_job() {
 (($# >= 2)) || usage
 study="$1" variant="$2"
 shift 2
-root_arg="" globs=() margin=1.30
+root_arg="" globs=() margin=1.30 assemble=0
 while (($#)); do
     case "$1" in
         --root)
@@ -105,6 +111,10 @@ while (($#)); do
             margin="$2"
             shift 2
             ;;
+        --assemble)
+            assemble=1
+            shift
+            ;;
         *) usage ;;
     esac
 done
@@ -115,6 +125,18 @@ lab_load_study "${study}" "${variant}"
 [[ -d "${root_arg}/simsAll" ]] ||
     lab_die -c 2 "${root_arg} holds no simsAll/; --root is a study's root"
 ROOT="$(cd "${root_arg}" && pwd -P)"
+
+if ((assemble)); then
+    run_args=()
+    for glob in "${globs[@]}"; do
+        run_args+=(--run "${glob}")
+    done
+    submit_job "${here}/assemble.sh" "${study}" "${variant}" --root "${ROOT}" "${run_args[@]}" ||
+        exit 1
+    printf '%s\n' "${JOB}"
+    [[ "${LAB_DRY_RUN:-}" == 1 ]] || lab_log "assemble.sh submitted as job ${JOB}"
+    exit 0
+fi
 
 sweep="$("${BASH}" "${simulate}/sweep.sh" "${study}" "${variant}")" || exit 2
 mapfile -t lines <<<"${sweep}"

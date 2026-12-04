@@ -367,6 +367,403 @@ test_restart_simulate_leaves_a_restarted_run() {
         fail "1-simulate changed a restarted run"
 }
 
+# --- assemble.sh --------------------------------------------------------
+
+# The name of the whole of the run that the tests restart.
+H=N10nc0ens1
+
+# _r_dump FILE TAG TIMESTEP...: a LAMMPS dump of two atoms, one frame per
+# timestep. Atom 1's x is TAG, so the dumps of two parts can be told apart.
+_r_dump() {
+    local file="$1" tag="$2" t
+    shift 2
+    for t in "$@"; do
+        printf 'ITEM: TIMESTEP\n%s\nITEM: NUMBER OF ATOMS\n2\n' "${t}"
+        printf 'ITEM: BOX BOUNDS pp pp pp\n0 10\n0 10\n0 10\n'
+        printf 'ITEM: ATOMS id type x y z\n1 1 %s 0 0\n2 1 %s.5 1 1\n' "${tag}" "${t}"
+    done >"${file}"
+}
+
+# _r_seg FILE TAG TIMESTEP...: the same dump, gzipped, as a segment is.
+_r_seg() {
+    _r_dump "${1%.gz}" "${@:2}"
+    gzip -n "${1%.gz}"
+}
+
+# _r_done DIR JOB: make the folder DIR that of a job that ran to its end.
+_r_done() {
+    _r_out "$1/slurm-$2.out" 0
+    printf 'log of %s\nTotal wall time: 0:00:01\n' "${1##*/}" >"$1/log.lammps"
+}
+
+# _r_stopped: the fixture's first run, stopped inside its second loop: its
+# first segment, a part of its second, its chain dump up to step 180, its
+# log, and a restart file at step 130, the start of loop 2.
+_r_stopped() {
+    _r_setup
+    _r_seg "${A}/${H}.j1.ring.all.lammpstrj.gz" 1 30 80 130
+    _r_seg "${A}/${H}.j2.ring.all.lammpstrj.gz" 1 130 180
+    _r_dump "${A}/${H}.ring.bug.lammpstrj" 1 30 80 130 180
+    echo "log of the stopped run" >"${A}/log.lammps"
+    _r_stop "${A}" 1 130
+}
+
+# _r_restarted: that run, restarted once from step 130, with a restart
+# that ran loops 2 to 4 to the end, as its segments 1 to 3.
+_r_restarted() {
+    _r_stopped
+    _r_prepare --run "${H}.ring"
+    assert_status 0 "the fixture's restart folder"
+    local r="${A}-restart1"
+    _r_seg "${r}/${H}.j1.ring.all.restart.lammpstrj.gz" 2 130 180 230
+    _r_seg "${r}/${H}.j2.ring.all.restart.lammpstrj.gz" 2 230 280 330
+    _r_seg "${r}/${H}.j3.ring.all.restart.lammpstrj.gz" 2 330 380 430
+    _r_dump "${r}/${H}.ring.bug.restart.lammpstrj" 2 130 180 230 280 330 380 430
+    echo "the end-of-run data" >"${r}/${H}.ring.all.data"
+    _r_done "${r}" 8
+}
+
+_r_assemble() {
+    run_script "${P}/assemble.sh" mockstudy plain --root "${R}" "$@"
+}
+
+# _r_tree: every path under the root, and every file's checksum.
+_r_tree() {
+    (cd "${R}" && find . | sort)
+    snapshot "${R}"
+}
+
+# The run folder of a restarted run holds hard links to the stopped run's
+# whole segments and to the restart's, renumbered onto the whole's j; the
+# chain dump merged at the restart's first timestep; the data file; each
+# part's log under the part's name; and the record. The parts are kept.
+test_restart_assemble_makes_the_run_folder() {
+    _r_restarted
+    local before i="${A}-incomplete" r="${A}-restart1"
+    before="$(cd "${D}" && find "${i##*/}" "${r##*/}" | sort)$(snapshot "${i}")$(snapshot "${r}")"
+    _r_assemble --run "${H}.ring"
+    assert_status 0
+    assert_match "${T}/out" $'^NEW\tspN10\t'"${H}"$'.ring\t8\t2\t-$'
+    assert_match "${T}/out" '^Program finished with exit code 0 at: '
+    [[ "$(cd "${A}" && find . | sort | tr '\n' ' ')" == ". ./${H}.j1.ring.all.lammpstrj.gz ./${H}.j2.ring.all.lammpstrj.gz ./${H}.j3.ring.all.lammpstrj.gz ./${H}.j4.ring.all.lammpstrj.gz ./${H}.ring.all.data ./${H}.ring.bug.lammpstrj ./${H}.ring.incomplete.log ./${H}.ring.restart1.log ./assembled.tsv " ]] ||
+        fail "the run folder holds: $(ls -A "${A}")"
+    [[ "${A}/${H}.j1.ring.all.lammpstrj.gz" -ef "${i}/${H}.j1.ring.all.lammpstrj.gz" ]] ||
+        fail "segment 1 is not the stopped run's first"
+    [[ "${A}/${H}.j2.ring.all.lammpstrj.gz" -ef "${r}/${H}.j1.ring.all.restart.lammpstrj.gz" ]] ||
+        fail "segment 2 is not the restart's first: the interrupted loop is not dropped"
+    [[ "${A}/${H}.j4.ring.all.lammpstrj.gz" -ef "${r}/${H}.j3.ring.all.restart.lammpstrj.gz" ]] ||
+        fail "segment 4 is not the restart's third"
+    [[ "${A}/${H}.ring.all.data" -ef "${r}/${H}.ring.all.data" ]] || fail "the data file"
+    [[ "${A}/${H}.ring.incomplete.log" -ef "${i}/log.lammps" ]] || fail "the stopped run's log"
+    [[ "${A}/${H}.ring.restart1.log" -ef "${r}/log.lammps" ]] || fail "the restart's log"
+    # The chain: the stopped run's frames up to step 130, the restart's after.
+    _r_dump "${T}/head" 1 30 80 130
+    _r_dump "${T}/tail" 2 180 230 280 330 380 430
+    cat "${T}/head" "${T}/tail" | cmp -s - "${A}/${H}.ring.bug.lammpstrj" ||
+        fail "the chain dump is not the two parts merged at step 130"
+    assert_content "${A}/assembled.tsv" "$(printf '%s\t%s\t%s\t%s\n' \
+        file how part source \
+        "${H}.j1.ring.all.lammpstrj.gz" link "${H}.ring-incomplete" "${H}.j1.ring.all.lammpstrj.gz" \
+        "${H}.j2.ring.all.lammpstrj.gz" link "${H}.ring-restart1" "${H}.j1.ring.all.restart.lammpstrj.gz" \
+        "${H}.j3.ring.all.lammpstrj.gz" link "${H}.ring-restart1" "${H}.j2.ring.all.restart.lammpstrj.gz" \
+        "${H}.j4.ring.all.lammpstrj.gz" link "${H}.ring-restart1" "${H}.j3.ring.all.restart.lammpstrj.gz" \
+        "${H}.ring.bug.lammpstrj" merge "${H}.ring-incomplete" "${H}.ring.bug.lammpstrj" \
+        "${H}.ring.bug.lammpstrj" merge "${H}.ring-restart1" "${H}.ring.bug.restart.lammpstrj" \
+        "${H}.ring.all.data" link "${H}.ring-restart1" "${H}.ring.all.data" \
+        "${H}.ring.incomplete.log" link "${H}.ring-incomplete" log.lammps \
+        "${H}.ring.restart1.log" link "${H}.ring-restart1" log.lammps)"
+    [[ "$(cd "${D}" && find "${i##*/}" "${r##*/}" | sort)$(snapshot "${i}")$(snapshot "${r}")" == "${before}" ]] ||
+        fail "a part folder changed"
+    [[ -z "$(find "${R}" -name '.*.part.*' -o -name '.merge.*')" ]] || fail "a temporary file is left"
+}
+
+# With two restarts, each loop is taken from the newest part that starts
+# at or before it, and the chain dump is merged over the three parts.
+test_restart_assemble_takes_each_loop_from_the_newest_part() {
+    _r_stopped
+    _r_prepare --run "${H}.ring"
+    local r1="${A}-restart1" r2="${A}-restart2"
+    _r_seg "${r1}/${H}.j1.ring.all.restart.lammpstrj.gz" 2 130 180 230
+    _r_seg "${r1}/${H}.j2.ring.all.restart.lammpstrj.gz" 2 230 280
+    _r_dump "${r1}/${H}.ring.bug.restart.lammpstrj" 2 130 180 230 280
+    _r_stop "${r1}" 1 230
+    _r_prepare --run "${H}.ring"
+    assert_status 0 "the second restart folder"
+    _r_seg "${r2}/${H}.j1.ring.all.restart.lammpstrj.gz" 3 230 280 330
+    _r_seg "${r2}/${H}.j2.ring.all.restart.lammpstrj.gz" 3 330 380 430
+    _r_dump "${r2}/${H}.ring.bug.restart.lammpstrj" 3 230 280 330 380 430
+    _r_done "${r2}" 9
+    _r_assemble --run "${H}.ring"
+    assert_status 0
+    assert_match "${T}/out" $'^NEW\tspN10\t'"${H}"$'.ring\t7\t3\t-$'
+    [[ "${A}/${H}.j1.ring.all.lammpstrj.gz" -ef "${A}-incomplete/${H}.j1.ring.all.lammpstrj.gz" ]] ||
+        fail "loop 1 is not the stopped run's"
+    [[ "${A}/${H}.j2.ring.all.lammpstrj.gz" -ef "${r1}/${H}.j1.ring.all.restart.lammpstrj.gz" ]] ||
+        fail "loop 2 is not the first restart's"
+    [[ "${A}/${H}.j3.ring.all.lammpstrj.gz" -ef "${r2}/${H}.j1.ring.all.restart.lammpstrj.gz" ]] ||
+        fail "loop 3 is not the second restart's: the first restart's part of it is not dropped"
+    [[ "${A}/${H}.j4.ring.all.lammpstrj.gz" -ef "${r2}/${H}.j2.ring.all.restart.lammpstrj.gz" ]] ||
+        fail "loop 4 is not the second restart's"
+    _r_dump "${T}/froma" 1 30 80 130
+    _r_dump "${T}/fromb" 2 180 230
+    _r_dump "${T}/fromc" 3 280 330 380 430
+    cat "${T}/froma" "${T}/fromb" "${T}/fromc" | cmp -s - "${A}/${H}.ring.bug.lammpstrj" ||
+        fail "the chain dump is not the three parts merged at steps 130 and 230"
+    [[ -z "$(find "${R}" -name '.merge.*')" ]] || fail "a temporary merge is left"
+}
+
+# A restart that gives no loop, because the next one starts from an
+# older part, gives no file but its log: none of its dumps is read.
+test_restart_assemble_leaves_a_part_that_gives_no_loop() {
+    _r_stopped
+    _r_prepare --run "${H}.ring"
+    local r1="${A}-restart1" r2="${A}-restart2"
+    _r_seg "${r1}/${H}.j1.ring.all.restart.lammpstrj.gz" 2 130
+    _r_stop "${r1}" 1
+    _r_prepare --run "${H}.ring"
+    assert_match "${T}/out" 'restart2.*\.\./'"${H}"'\.ring-incomplete/restarts/restart\.1\.130'
+    _r_seg "${r2}/${H}.j1.ring.all.restart.lammpstrj.gz" 3 130 180 230
+    _r_seg "${r2}/${H}.j2.ring.all.restart.lammpstrj.gz" 3 230 280 330
+    _r_seg "${r2}/${H}.j3.ring.all.restart.lammpstrj.gz" 3 330 380 430
+    _r_dump "${r2}/${H}.ring.bug.restart.lammpstrj" 3 130 180 230 280 330 380 430
+    _r_done "${r2}" 9
+    _r_assemble --run "${H}.ring"
+    assert_status 0
+    assert_match "${T}/out" $'^NEW\tspN10\t'"${H}"$'.ring\t7\t3\t-$'
+    [[ "${A}/${H}.j2.ring.all.lammpstrj.gz" -ef "${r2}/${H}.j1.ring.all.restart.lammpstrj.gz" ]] ||
+        fail "loop 2 is not the second restart's"
+    assert_no_match "${A}/assembled.tsv" 'restart1'
+    _r_dump "${T}/froma" 1 30 80 130
+    _r_dump "${T}/fromc" 3 180 230 280 330 380 430
+    cat "${T}/froma" "${T}/fromc" | cmp -s - "${A}/${H}.ring.bug.lammpstrj" ||
+        fail "the chain dump is not the stopped run and the second restart"
+}
+
+# A segment's number is padded to the width of the whole's number of
+# loops, whatever the width of the restart's own numbers: with 12 loops,
+# a restart's segments 1 and 2 are the whole's j11 and j12.
+test_restart_assemble_pads_to_the_whole() {
+    _r_setup
+    sed 's/n_loops index 4/n_loops index 12/' "${A}/input.lmp" >"${T}/input.lmp"
+    grep -q 'n_loops index 12' "${T}/input.lmp" || fail "the fixture's input holds no n_loops"
+    mv "${T}/input.lmp" "${A}/input.lmp"
+    local j
+    for j in 01 02 03 04 05 06 07 08 09 10 11; do
+        _r_seg "${A}/${H}.j${j}.ring.all.lammpstrj.gz" 1 "$((30 + (10#${j} - 1) * 100))"
+    done
+    _r_stop "${A}" 1 1030
+    _r_prepare --run "${H}.ring"
+    assert_match "${T}/out" $'^NEW\t.*\t2\t-$'
+    local r="${A}-restart1"
+    _r_seg "${r}/${H}.j1.ring.all.restart.lammpstrj.gz" 2 1030 1130
+    _r_seg "${r}/${H}.j2.ring.all.restart.lammpstrj.gz" 2 1130 1230
+    _r_done "${r}" 8
+    _r_assemble --run "${H}.ring"
+    assert_status 0
+    assert_match "${T}/out" $'^NEW\tspN10\t'"${H}"$'.ring\t13\t2\t-$'
+    [[ "${A}/${H}.j10.ring.all.lammpstrj.gz" -ef "${A}-incomplete/${H}.j10.ring.all.lammpstrj.gz" ]] ||
+        fail "j10 is not the stopped run's"
+    [[ "${A}/${H}.j11.ring.all.lammpstrj.gz" -ef "${r}/${H}.j1.ring.all.restart.lammpstrj.gz" ]] ||
+        fail "j11 is not the restart's first segment"
+    [[ "${A}/${H}.j12.ring.all.lammpstrj.gz" -ef "${r}/${H}.j2.ring.all.restart.lammpstrj.gz" ]] ||
+        fail "j12 is not the restart's second segment"
+    assert_exists "${A}/${H}.j01.ring.all.lammpstrj.gz"
+}
+
+# Only a restarted run whose newest part ran to its end is assembled: a
+# run that was never restarted, one that was never submitted, and one
+# whose restart has not run are listed with the reason, and nothing is
+# written.
+test_restart_assemble_leaves_the_other_runs() {
+    _r_stopped
+    _r_prepare --run "${H}.ring"
+    _r_done "${B}" 7
+    local before
+    before="$(_r_tree)"
+    _r_assemble
+    assert_status 0
+    assert_match "${T}/out" $'^SKIP\tspN10\t'"${H}"$'.ring\t-\t-\tNOT_SUBMITTED: no record of a submission \\(in '"${H}"$'.ring-restart1\\)$'
+    assert_match "${T}/out" $'^SKIP\tspN10\tN10nc50ens1.ring\t-\t-\tnot restarted$'
+    assert_match "${T}/out" $'^SKIP\tspN10\tN10nc0ens2.ring\t-\t-\tNOT_SUBMITTED: no record of a submission$'
+    [[ "$(_r_tree)" == "${before}" ]] || fail "a skipped run changed the root"
+}
+
+# The dry run says what it would make, and writes nothing.
+test_restart_assemble_dry_run() {
+    _r_restarted
+    local before
+    before="$(_r_tree)"
+    _r_assemble --dry-run
+    assert_status 0
+    assert_match "${T}/out" $'^DRY\tspN10\t'"${H}"$'.ring\t8\t2\t-$'
+    assert_match "${T}/err" 'dry run: nothing was written'
+    [[ "$(_r_tree)" == "${before}" ]] || fail "the dry run changed the root"
+}
+
+# A run whose parts do not give every loop, whose restart's chain dump
+# does not start at a timestep of the stopped one, or whose chain dump is
+# compressed is an error, with no run folder and no temporary file left.
+test_restart_assemble_errors_leave_no_run_folder() {
+    _r_restarted
+    local r="${A}-restart1" before
+    mv "${r}/${H}.j2.ring.all.restart.lammpstrj.gz" "${T}/aside.gz"
+    before="$(_r_tree)"
+    _r_assemble --run "${H}.ring"
+    assert_status 1 "a missing segment"
+    assert_match "${T}/out" $'^ERROR\tspN10\t'"${H}"$'.ring\t-\t2\tsegment 3 of '"${H}"$'\\.j\\*\\.ring\\.all\\.lammpstrj\\.gz is not in '"${H}"$'\\.ring-restart1, as its segment 2$'
+    [[ "$(_r_tree)" == "${before}" ]] || fail "a missing segment changed the root"
+    mv "${T}/aside.gz" "${r}/${H}.j2.ring.all.restart.lammpstrj.gz"
+
+    _r_dump "${r}/${H}.ring.bug.restart.lammpstrj" 2 135 185
+    before="$(_r_tree)"
+    _r_assemble --run "${H}.ring"
+    assert_status 1 "a restart that starts at no timestep of the stopped dump"
+    assert_match "${T}/out" $'^ERROR\tspN10\t'"${H}"$'.ring\t-\t2\tthe merge of '
+    [[ "$(_r_tree)" == "${before}" ]] || fail "a failed merge changed the root"
+
+    _r_dump "${r}/${H}.ring.bug.restart.lammpstrj" 2 130 180
+    gzip -n "${A}-incomplete/${H}.ring.bug.lammpstrj"
+    before="$(_r_tree)"
+    _r_assemble --run "${H}.ring"
+    assert_status 1 "a compressed chain dump"
+    assert_match "${T}/out" $'^ERROR\t.*\\.ring\\.bug\\.lammpstrj\\.gz is compressed'
+    [[ "$(_r_tree)" == "${before}" ]] || fail "a compressed dump changed the root"
+}
+
+# A run folder that is this assembly is kept as it is; one whose record
+# differs is an error, and is left as it is.
+test_restart_assemble_never_overwrites() {
+    _r_restarted
+    _r_assemble --run "${H}.ring"
+    assert_status 0
+    local before
+    before="$(_r_tree)"
+    _r_assemble --run "${H}.ring"
+    assert_status 0
+    assert_match "${T}/out" $'^KEPT\tspN10\t'"${H}"$'.ring\t8\t2\t-$'
+    [[ "$(_r_tree)" == "${before}" ]] || fail "a kept run folder changed"
+    printf 'extra\tlink\t%s.ring-restart1\textra\n' "${H}" >>"${A}/assembled.tsv"
+    before="$(_r_tree)"
+    _r_assemble --run "${H}.ring"
+    assert_status 1
+    assert_match "${T}/out" $'^ERROR\tspN10\t'"${H}"$'.ring\t-\t2\t'"${H}"$'.ring exists and is not this assembly'
+    [[ "$(_r_tree)" == "${before}" ]] || fail "a run folder that differs changed"
+}
+
+# Refused before any write: a root without simsAll/, a pattern that
+# matches no run, and a usage error.
+test_restart_assemble_refusals() {
+    _r_restarted
+    local before
+    before="$(_r_tree)"
+    run_script "${P}/assemble.sh" mockstudy plain --root "${T}/nowhere"
+    assert_status 2 "a root without simsAll/"
+    _r_assemble --run 'Z*'
+    assert_status 2 "no run matches"
+    _r_assemble --bogus
+    assert_status 2 "an unknown option"
+    run_script "${P}/assemble.sh" mockstudy
+    assert_status 2 "no variant"
+    [[ "$(_r_tree)" == "${before}" ]] || fail "a refusal changed the root"
+}
+
+# check.sh says an assembled run is COMPLETE, from the record in its run
+# folder, with the parts beside it and without them; a record it cannot
+# read is AMBIGUOUS, never complete.
+test_restart_check_reads_an_assembled_run() {
+    _r_restarted
+    _r_assemble --run "${H}.ring"
+    assert_status 0
+    _r_check "${H}.ring"
+    [[ "${LINE}" == $'COMPLETE\tspN10\t'"${H}"$'.ring\t-\tassembled from 2 parts' ]] ||
+        fail "an assembled run beside its parts: ${LINE}"
+    mkdir "${T}/aside"
+    mv "${A}-incomplete" "${A}-restart1" "${T}/aside/"
+    _r_check "${H}.ring"
+    [[ "${LINE}" == $'COMPLETE\tspN10\t'"${H}"$'.ring\t-\tassembled from 2 parts' ]] ||
+        fail "an assembled run without its parts: ${LINE}"
+    _r_assemble --run "${H}.ring"
+    assert_status 0
+    assert_match "${T}/out" $'^SKIP\tspN10\t'"${H}"$'.ring\t-\t-\tassembled, with no part folder left$'
+    echo "not a record" >"${A}/assembled.tsv"
+    _r_check "${H}.ring"
+    [[ "${LINE}" == $'AMBIGUOUS\tspN10\t'"${H}"$'.ring\t-\tassembled.tsv is not an assembly record' ]] ||
+        fail "a record that cannot be read: ${LINE}"
+}
+
+# No stage makes a job or a folder for an assembled run: generate.sh
+# lists it as RESTARTED, both submit scripts skip it, and prepare.sh
+# leaves it.
+test_restart_stages_leave_an_assembled_run() {
+    _r_restarted
+    _r_assemble --run "${H}.ring"
+    assert_status 0
+    local before
+    before="$(_r_tree)"
+    run_script "${S}/generate.sh" mockstudy plain --root "${R}" --run "${H}.ring"
+    assert_status 0
+    assert_match "${T}/out" $'^RESTARTED\tspN10\t'"${H}"$'.ring$'
+    stub sbatch 'echo 4242'
+    run_script "${S}/submit.sh" mockstudy plain --root "${R}" --run "${H}.ring"
+    assert_status 0
+    assert_content "${T}/out" $'SKIP\t'"${H}"$'.ring\t-\t-\t-\t-\t-'
+    _r_submit --run "${H}.ring"
+    assert_status 0
+    assert_match "${T}/out" $'^SKIP\t'"${H}"$'.ring\t'"${H}"$'.ring-restart1\t'
+    assert_not_called sbatch
+    _r_prepare --run "${H}.ring"
+    assert_status 0
+    assert_match "${T}/out" $'^SKIP\tspN10\t'"${H}"$'.ring\t-\t-\t-\tCOMPLETE: assembled from 2 parts$'
+    [[ "$(_r_tree)" == "${before}" ]] || fail "a stage changed an assembled run"
+}
+
+# 3-extract takes an assembled run as it takes any run folder, and skips
+# its parts: the segments decompressed under the whole's numbers with no
+# gap or overlap for its checks to report, the merged chain dump, the
+# data file, and each part's log under the part's name, with no <run>.log.
+test_restart_extract_takes_an_assembled_run() {
+    _r_restarted
+    _r_assemble --run "${H}.ring"
+    assert_status 0
+    local x="${LAB_TEST_ROOT}/pipeline/3-extract/extract.sh"
+    run_script "${x}" mockstudy plain --root "${R}" --dry-run
+    assert_status 0
+    assert_match "${T}/out" $'^DRY\tspN10\tsimsAll/spN10-simsAll/'"${H}"$'.ring\t'
+    assert_match "${T}/out" $'^SKIP\tspN10\tsimsAll/spN10-simsAll/'"${H}"$'.ring-incomplete$'
+    assert_match "${T}/out" $'^SKIP\tspN10\tsimsAll/spN10-simsAll/'"${H}"$'.ring-restart1$'
+    run_script "${x}" --one "${R}" spN10 "${A}"
+    assert_status 0
+    assert_content "${T}/out" $'OK\t8\t0\t-\tspN10\tsimsAll/spN10-simsAll/'"${H}"'.ring'
+    local d="${R}/trjs/spN10-trjs/${H}.ring" l="${R}/logs/spN10-logs"
+    gzip -dc "${A}-restart1/${H}.j3.ring.all.restart.lammpstrj.gz" |
+        cmp -s - "${d}/${H}.j4.ring.all.lammpstrj" || fail "trjs' j4 is not the restart's third segment"
+    cmp -s "${A}/${H}.ring.bug.lammpstrj" "${d}/${H}.ring.bug.lammpstrj" || fail "the chain dump in trjs"
+    assert_content "${d}/${H}.ring.all.data" "the end-of-run data"
+    assert_content "${l}/${H}.ring.incomplete.log" "log of the stopped run"
+    assert_match "${l}/${H}.ring.restart1.log" '^Total wall time'
+    assert_missing "${l}/${H}.ring.log"
+}
+
+# submit.sh --assemble submits assemble.sh once, for the same study,
+# variant, root, and runs, and prints the job's id; in a dry run it
+# submits nothing.
+test_restart_submit_assemble() {
+    _r_restarted
+    stub sbatch 'echo 777'
+    _r_submit --assemble --run "${H}.ring"
+    assert_status 0
+    assert_content "${T}/out" "777"
+    [[ "$(stub_calls sbatch | wc -l)" -eq 1 ]] || fail "sbatch ran $(stub_calls sbatch | wc -l) times"
+    stub_calls sbatch >"${T}/calls"
+    assert_match "${T}/calls" "sbatch --parsable ${P}/assemble\\.sh mockstudy plain --root ${R} --run ${H}\\.ring\$"
+    assert_missing "${A}"
+    : >"${STUB_LOG}"
+    LAB_DRY_RUN=1 _r_submit --assemble
+    assert_status 0
+    assert_match "${T}/err" 'dry run: sbatch .*assemble\.sh mockstudy plain --root '
+    assert_not_called sbatch
+}
+
 # --- submit.sh ----------------------------------------------------------
 
 # A restart folder is one production job in it, with the cores and memory
@@ -734,4 +1131,33 @@ test_restart_submit_a_continuation() {
     assert_status 1
     assert_match "${T}/err" 'N10nc50ens1.ring-continue1: no restart file'
     assert_not_called sbatch
+}
+
+# --- Assembly and continuation ------------------------------------------
+
+# assemble.sh puts no continued run together, and continue.sh continues
+# no run that assemble.sh put together; neither changes the root.
+test_restart_assemble_and_continue_leave_each_other() {
+    _r_restarted
+    _r_finish "${A}-restart1" 1 8
+    _r_continue --run "${H}.ring" --loops 1
+    assert_status 0
+    _r_finish "${A}-continue1" 1 9
+    local before
+    before="$(_r_tree)"
+    _r_assemble --run "${H}.ring"
+    assert_status 0
+    assert_match "${T}/out" \
+        $'^SKIP\tspN10\t'"${H}"$'\\.ring\t-\t-\tcontinued: a continuation is not put together$'
+    [[ "$(_r_tree)" == "${before}" ]] || fail "assemble.sh changed a continued run"
+    rm -r "${A}-continue1"
+    _r_assemble --run "${H}.ring"
+    assert_status 0
+    assert_exists "${A}/assembled.tsv"
+    before="$(_r_tree)"
+    _r_continue --run "${H}.ring" --loops 1
+    assert_status 0
+    assert_content "${T}/out" \
+        $'NOT_CONTINUABLE\tspN10\t'"${H}"$'.ring\t-\t-\t-\tassembled from its parts by assemble.sh, which this script does not continue'
+    [[ "$(_r_tree)" == "${before}" ]] || fail "continue.sh changed an assembled run"
 }

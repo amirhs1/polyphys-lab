@@ -120,8 +120,9 @@ status  space  run
 `status` is `NEW`, `EXISTS`, `RESTARTED`, `ERROR`, or, in the dry run,
 `DRY`. The dry run writes nothing under the root. A run is `RESTARTED`
 when `2-restart` took it over: it has part folders, `<run>-incomplete`
-and `<run>-restart<N>` or `<run>-continue<N>`, and no run folder, and
-none is made.
+and `<run>-restart<N>` or `<run>-continue<N>`, and no run folder, or
+the run folder that `2-restart` put together from them, with the record
+`assembled.tsv`. None is made, and that one is left as it is.
 
 ## Step 2: `submit.sh`
 
@@ -148,7 +149,8 @@ larger than every row is an error.
 one line per job: `minimize` or `production`, the job id, and the time.
 A folder with a `jobs.tsv`, a `slurm-*.out`, or a `minimize-*.out` is
 listed as `SKIP` and not submitted again: a run that stopped is
-`2-restart`'s. So is a run that `2-restart` took over.
+`2-restart`'s. So is a run that `2-restart` took over, with or without
+the run folder put together from its parts.
 
 No account and no address is passed (`lab_sbatch` refuses both). With
 `LAB_DRY_RUN=1` the `sbatch` commands go to stderr, and nothing is
@@ -188,7 +190,7 @@ status  space  run  production job  reason
 
 | Status          | Means                                                                                     |
 | --------------- | ----------------------------------------------------------------------------------------- |
-| `COMPLETE`      | the job line of `slurm-<jobid>.out` gives exit code 0, **and** `log.lammps` ends with LAMMPS's `Total wall time:` line |
+| `COMPLETE`      | the job line of `slurm-<jobid>.out` gives exit code 0, **and** `log.lammps` ends with LAMMPS's `Total wall time:` line; or the run folder holds an assembly record |
 | `FAILED`        | a job line with another code; code 0 without that end of the log; a minimize job whose job line gives another code; or, with `--sacct`, a job with no job line that SLURM ended |
 | `UNFINISHED`    | submitted, with no job line yet: the job is pending or running, or it ended without one    |
 | `NOT_SUBMITTED` | the run has no folder, or its folder has no record of a submission                        |
@@ -200,7 +202,14 @@ status  space  run  production job  reason
   `<run>-continue<N>`, else its last restart, `<run>-restart<N>`, else
   `<run>-incomplete`; the reason ends with the part's name. Part folders
   that are not one first part, its restarts, and its continuations, each
-  numbered from 1, or that sit beside a run folder, are `AMBIGUOUS`.
+  numbered from 1, or that sit beside a run folder without an assembly
+  record, are `AMBIGUOUS`.
+- A run folder that `2-restart`'s `assemble.sh` put together holds the
+  record `assembled.tsv`. Such a run is `COMPLETE`, with the reason
+  `assembled from <n> parts`, whether the parts are still beside it or
+  not: `assemble.sh` makes the folder only once the newest part ran to
+  its end. An `assembled.tsv` that is not a record makes the run
+  `AMBIGUOUS`.
 - A run is never counted as complete because a file is missing or
   cannot be read: every run of the variant has a line, and each case
   that is not `COMPLETE` gives its reason.

@@ -2,7 +2,8 @@
 # Says, for each run of a variant, whether it completed. Reads the run
 # folders and changes nothing; 2-restart calls it too. A run that
 # 2-restart took over has the status of its newest part folder, which
-# the reason then names.
+# the reason then names. A run folder that 2-restart's assemble.sh put
+# together from the parts holds the record assembled.tsv, and is COMPLETE.
 # pipeline/1-simulate/README.md is the runbook.
 #
 #   check.sh STUDY VARIANT --root DIR [--run GLOB]... [--sacct]
@@ -10,7 +11,8 @@
 # stdout, tab-separated, one line per run: status, space, run, the
 # production job (or -), reason. The statuses:
 #   COMPLETE       the production job's line gives exit code 0, and
-#                  log.lammps ends with LAMMPS's "Total wall time:" line
+#                  log.lammps ends with LAMMPS's "Total wall time:" line;
+#                  or the run folder holds an assembly record
 #   FAILED         a job line with another code; code 0 without that end
 #                  of the log; a failed minimize job; or, with --sacct, a
 #                  job that SLURM ended
@@ -19,7 +21,8 @@
 #   NOT_SUBMITTED  no run folder, or no record of a submission in it
 #   AMBIGUOUS      more than one run folder, or more than one slurm-*.out,
 #                  or part folders that are not one first part, its
-#                  restarts, and its continuations
+#                  restarts, and its continuations, or a run folder beside
+#                  them without a record
 #   LEGACY         a job line without the lab's begin block, whose code
 #                  says nothing
 # With --sacct, a job with no job line or a failed one is looked up in
@@ -115,12 +118,25 @@ classify() {
     esac
 }
 
+# assembled DIR: the run folder DIR holds an assembly record; sets PARTS
+# to the number of part folders it names. Returns 1 without a record, and
+# 2 when the file is not one.
+assembled() {
+    PARTS=0
+    [[ -f "$1/assembled.tsv" ]] || return 1
+    PARTS="$(awk -F'\t' 'NR == 1 { if ($0 != "file\thow\tpart\tsource") exit; next }
+                         NF == 4 && !seen[$3]++ { n++ }
+                         END { print n + 0 }' "$1/assembled.tsv")"
+    ((PARTS > 0)) || return 2
+}
+
 # locate RUN: sets FOLDER to the folder that says the run's status: its
 # run folder, or the newest part of a run that 2-restart took over
 # (RUN-incomplete, then RUN-restart1, RUN-restart2, ..., then
-# RUN-continue1, RUN-continue2, ...). Where the folders of the run cannot
-# be read as one of the two, FOLDER is empty, and STATUS and REASON are
-# set.
+# RUN-continue1, RUN-continue2, ...). A run folder with an assembly
+# record says it with or without the parts beside it. Where the folders
+# of the run cannot be read as one of these, FOLDER is empty, and STATUS
+# and REASON are set.
 locate() {
     local run="$1" dir part n max=0 cmax=0 whole=() stopped=() other=() parents=()
     local -A restart=() continuation=()
@@ -153,7 +169,7 @@ locate() {
         REASON="not the name of a part, or a part found twice: ${other[*]}"
     elif ((${#whole[@]} > 1)); then
         REASON="${#whole[@]} run folders"
-    elif ((${#stopped[@]} + ${#restart[@]} + ${#continuation[@]} == 0)); then
+    elif ((${#stopped[@]} + ${#restart[@]} + ${#continuation[@]} == 0)) || [[ -f "${whole[0]:-}/assembled.tsv" ]]; then
         FOLDER="${whole[0]}"
     elif ((${#whole[@]})); then
         REASON="a run folder beside its part folders"
@@ -224,7 +240,15 @@ for line in "${lines[@]:1}"; do
         space="${FOLDER%/*}"
         space="${space##*/}"
         space="${space%-simsAll}"
-        classify "${FOLDER}"
+        rc=0
+        assembled "${FOLDER}" || rc=$?
+        if ((rc == 0)); then
+            STATUS=COMPLETE REASON="assembled from ${PARTS} parts"
+        elif ((rc == 2)); then
+            STATUS=AMBIGUOUS REASON="assembled.tsv is not an assembly record"
+        else
+            classify "${FOLDER}"
+        fi
         if [[ "${FOLDER##*/}" != "${run}" ]]; then
             [[ "${REASON}" != - ]] || REASON=""
             REASON+="${REASON:+ }(in ${FOLDER##*/})"
