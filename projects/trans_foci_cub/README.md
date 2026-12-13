@@ -13,7 +13,7 @@ free space are the runs of this folder.
 
 | Part                | Holds                                                     | State           |
 | ------------------- | --------------------------------------------------------- | --------------- |
-| `python/`           | `parser.py` (the `TransFociCub` parser), `spec.py` (`SPEC`, `PROBE`, `ANALYSIS`), `tests/` | written         |
+| `python/`           | `parser.py` (the `TransFociCub` parser), `spec.py` (`SPEC`, `PROBE`, `ANALYSIS`), `driver.py` (the command from the dumps to the `allInOne` per-whole table), `tests/` | written         |
 | `lammps/wca/`       | the LAMMPS inputs of the runs and their `study.conf`      | written         |
 | `lammps/start/`     | the start configuration                                   | written         |
 | `slurm/`            | the wrappers that call `pipeline/`                        | not written yet |
@@ -25,6 +25,9 @@ The package imports as `polyphys_lab.trans_foci_cub`:
 ```python
 from polyphys_lab.trans_foci_cub import TransFociCub, SPEC, PROBE, ANALYSIS
 ```
+
+The driver runs as `python -m polyphys_lab.trans_foci_cub.driver`, with
+the subcommands `probe`, `reduce-space`, and `all-in-one`.
 
 ## The runs
 
