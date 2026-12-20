@@ -120,7 +120,8 @@ commit is the only scrub.
 
 - Never run `sbatch`, `srun`, `scancel`, `rsync`, `tar` over archives, or
   any deletion against cluster storage. Write the script; the maintainer
-  runs it.
+  runs it. For a one-off file task, give a short standalone bash script
+  in chat, with a dry run, that keeps the originals.
 - No job script carries `#SBATCH --account=` or `--mail-user=`. The
   account comes from `SBATCH_ACCOUNT` on the cluster. Every other site
   value lives in the untracked `config/cluster.conf`.
@@ -334,7 +335,7 @@ Open: <anything unverified, or None>
 1 What changed — files as path:line, or the issue or PR created
 2 Checks run — command → result; anything not run → why
 3 Decisions I made that were yours — choice, rejected alternative, cost to reverse
-4 What I need from you — Action Needed / Decision Needed, blocking items first; or None
+4 What I need from you — Action Needed / Decision Needed, only what blocks this task; or None
 5 Close-out — what to review, branch state, what to keep
   Scientific or compatibility assumptions the change makes, or None
 ```

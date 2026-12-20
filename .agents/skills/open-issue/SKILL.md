@@ -28,4 +28,5 @@ description: Open a GitHub issue that states a problem, its evidence, and the pr
 8. Open it with
    `gh issue create --title "<title>" --label <labels> --body-file <file>`.
 9. To revise an issue you opened, rewrite its body file, repeat step 6, and
-   run `gh issue edit <n> --body-file <file>`.
+   run `gh issue edit <n> --body-file <file>`. When new evidence changes
+   an open issue's plan, revise its body this way rather than commenting.

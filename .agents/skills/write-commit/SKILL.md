@@ -29,6 +29,8 @@ description: Write and make a commit in this project's format, on a branch that 
    - `Why:` only for a reason from the linked issue, from the maintainer (in
      the pull request or this session), or from an outside report the change
      answers, such as a bug report or a CI failure. Otherwise leave it out.
+   - No closing keyword (`closes`, `fixes`, `resolves` followed by `#n`)
+     anywhere in the message: GitHub links that issue for closing.
    - Trailers: one block, after a blank line, with no blank line in it and
      nothing after it. Pick each trailer and the role as AGENTS.md,
      "Provenance", defines them.
@@ -41,6 +43,8 @@ description: Write and make a commit in this project's format, on a branch that 
    `git diff`; the maintainer may have edited them.
 5. Stage only what was approved, by path, and read the staged diff
    (`git diff --cached`). One commit holds one coherent change.
-6. Commit from the file: `git commit -F <message file>`. Never add an AI
-   `Co-authored-by:` line, and never use `--no-verify`.
+6. Commit from the file, with the branch check in the same command, since
+   another session can switch a shared checkout:
+   `[ "$(git branch --show-current)" = <branch> ] && git commit -F <message file>`.
+   Never add an AI `Co-authored-by:` line, and never use `--no-verify`.
 7. Check that git reads every trailer: `git log -1 --format='%(trailers)'`.
